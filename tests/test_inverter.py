@@ -181,14 +181,16 @@ def test_ukrainian_durations_are_spaced_words():
     assert format_duration(2 * 86400 + 3 * 3600 + 5 * 60, "en") == "2d 3h 5m"
 
 
-async def test_grid_change_while_the_service_was_down_says_so():
+async def test_grid_change_while_the_service_was_down_has_no_late_line():
     store, now = MemoryStore(), [kyiv(2026, 10, 16, 18, 30)]
     store.data.power_slots[2] = PowerState(PowerStatus.ON, kyiv(2026, 10, 16, 9))
     monitor = grid_monitor(store, now)
     await monitor.restore()
     off = replace(parse_device_latest(device(), 100), at=kyiv(2026, 10, 16, 18, 29), grid_present=False)
     await monitor.poll(FakeReader(off))
-    assert "Помічено після перепідключення" in store.queued()[0].text
+    text = store.queued()[0].text
+    assert text.startswith("🔴 <b>Світло зникло</b>") and "Помічено після перепідключення" not in text
+    assert store.data.power_slots[2] == PowerState(PowerStatus.OFF, off.at)
 
 
 async def test_grid_messages_can_be_switched_off():
