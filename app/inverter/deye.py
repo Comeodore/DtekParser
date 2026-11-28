@@ -15,7 +15,7 @@ import logging
 import statistics
 import time
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional, Protocol
 
@@ -178,7 +178,6 @@ class InverterMonitor:
         self._on_grid = on_grid
         self._grid: Optional[PowerState] = None
         self.cloud: Optional[DeyeCloud] = None     # set while run() polls
-        self._grid_seen = False
         self.latest: Optional[InverterReading] = None
         self.batteries: dict[str, InverterReading] = {}     # by DEYE_BATTERIES name
         self.last_success: Optional[datetime] = None
@@ -283,32 +282,25 @@ class InverterMonitor:
     async def _follow_grid(self, reading: InverterReading, now: datetime) -> None:
         """Message the source's chats when the inverter loses or regains the grid, with schedule context."""
         status = PowerStatus.ON if reading.grid_present else PowerStatus.OFF
-        first = not self._grid_seen
         if self._grid is not None and status == self._grid.status:
-            self._grid_seen = True
             return
         battery = f"{round(reading.soc)}%" if reading.soc is not None else "N/A"
         async with self._store.transaction() as tx:
             stored = await tx.load_power_state(GRID_SLOT)
-            # A reading is always about a minute old, which is not a late notice, so it is judged at its
-            # own time. Only the first one after a start may show a change made while the service was down.
-            state, transition = next_state(stored, status, reading.at, reading.at, battery, from_snapshot=first)
+            # A reading is always about a minute old, so it is judged at its own time.
+            state, transition = next_state(stored, status, reading.at, reading.at, battery)
             if state != stored:
                 await tx.save_power_state(state, GRID_SLOT)
             messages = []
             if transition is not None and self.config.notify_grid and self._router is not None:
-                # The krem chats get no "noticed after a reconnect" line (the owner's call, 28.11.2026).
-                shown = replace(transition, detected_late=False)
-                messages = self._router.for_grid(self.source, shown, self._snapshot(), now)
+                messages = self._router.for_grid(self.source, transition, self._snapshot(), now)
             await tx.enqueue(messages)
         self._grid = state
-        self._grid_seen = True
         if transition is None:
             logger.info(f"Deye grid state initialised: {state.status.name}")
             return
         logger.info(f"Deye: grid {'back' if transition.status is PowerStatus.ON else 'lost'} at {self.source} "
-                    f"at {transition.at.astimezone(KYIV_TZ):%H:%M:%S} ({reading.grid_v} V)"
-                    f"{' (noticed after a restart)' if transition.detected_late else ''}")
+                    f"at {transition.at.astimezone(KYIV_TZ):%H:%M:%S} ({reading.grid_v} V)")
         if messages and self._on_messages:
             self._on_messages()
         if self._on_grid:

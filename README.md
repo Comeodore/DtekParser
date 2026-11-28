@@ -51,8 +51,7 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   alone when an hour was missed). When the inverter loses or
   regains the grid it messages the krem chats the way the Victron does for
   kem: duration, battery, and whether the schedule has power off now (with
-  its end) or the outage is unscheduled, without kem's "noticed after a
-  reconnect" line after a restart (`DEYE_NOTIFY_GRID`; state in
+  its end) or the outage is unscheduled (`DEYE_NOTIFY_GRID`; state in
   `power_events` row 2). The logger uploads every ~72 s and Deye has no push, so polls are
   timed to land just after the next reading reaches the cloud (`/health`
   shows the cadence, the lag and the calls per reading). Settings are

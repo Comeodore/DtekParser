@@ -97,7 +97,7 @@ def test_next_outage_falls_back_to_tomorrow():
 
 def test_power_outage_within_schedule():
     snap = snapshot([one(OCT1, [16, 17, 18])])
-    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 16, 2), kyiv(2026, 9, 29, 2, 50), "100%", False)
+    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 16, 2), kyiv(2026, 9, 29, 2, 50), "100%")
     text = render_power(transition, snap, kyiv(2026, 10, 1, 16, 2), "en")
     assert text == ("🔴 <b>POWER OUTAGE</b>\n\n⏱ Uptime: <b>2d 13h 12m</b>\n🔋 Battery: <b>100%</b>\n\n"
                     "⚡ Scheduled\n🕐 Restoration: <b>19:00</b>")
@@ -106,7 +106,7 @@ def test_power_outage_within_schedule():
 def test_midnight_reads_00_00_not_24_00():
     today = one(OCT1, [22, 23])
     snap = snapshot([today])
-    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 22, 15), kyiv(2026, 10, 1, 15, 4), "100%", False)
+    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 22, 15), kyiv(2026, 10, 1, 15, 4), "100%")
     assert render_power(transition, snap, kyiv(2026, 10, 1, 22, 15), "en").endswith(
         "⚡ Scheduled\n🕐 Restoration: <b>00:00</b>")
     assert render_power(transition, snap, kyiv(2026, 10, 1, 22, 15), "uk").endswith(
@@ -119,15 +119,14 @@ def test_midnight_reads_00_00_not_24_00():
 
 def test_power_outage_outside_schedule_with_dtek_notice():
     snap = snapshot([one(OCT1, [16])], outage=emergency())
-    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 11, 3), kyiv(2026, 10, 1, 9), "98%", True)
+    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 11, 3), kyiv(2026, 10, 1, 9), "98%")
     text = render_power(transition, snap, kyiv(2026, 10, 1, 11, 10), "en")
-    assert "⚠️ Unscheduled outage\n🚨 DTEK: Аварійні ремонтні роботи, until 15:04" in text
-    assert text.endswith("ℹ️ Noticed after a reconnect, power went off at 11:03")
+    assert text.endswith("⚠️ Unscheduled outage\n🚨 DTEK: Аварійні ремонтні роботи, until 15:04")
 
 
 def test_power_restored():
     snap = snapshot([one(OCT1, [9, 20])])
-    transition = PowerTransition(PowerStatus.ON, kyiv(2026, 10, 1, 10, 54), kyiv(2026, 10, 1, 9), "87%", False)
+    transition = PowerTransition(PowerStatus.ON, kyiv(2026, 10, 1, 10, 54), kyiv(2026, 10, 1, 9), "87%")
     assert render_power(transition, snap, kyiv(2026, 10, 1, 10, 54), "en") == (
         "🟢 <b>POWER RESTORED</b>\n\n⏱ Outage duration: <b>1h 54m</b>\n🔋 Battery: <b>87%</b>\n\n"
         "📅 Next outage: <b>20:00 – 21:00</b>"

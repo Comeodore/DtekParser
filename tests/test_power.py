@@ -18,28 +18,27 @@ def test_voltage_parsing():
 
 
 def test_first_observation_only_initialises():
-    state, transition = next_state(None, PowerStatus.ON, kyiv(2026, 10, 1, 9), kyiv(2026, 10, 1, 10), "100%", True)
+    state, transition = next_state(None, PowerStatus.ON, kyiv(2026, 10, 1, 9), kyiv(2026, 10, 1, 10), "100%")
     assert transition is None and state.status is PowerStatus.ON
 
 
 def test_outage_during_a_disconnect_keeps_its_real_time():
     stored = PowerState(PowerStatus.ON, kyiv(2026, 9, 30, 2, 50))
     went_off = kyiv(2026, 10, 1, 14, 2)
-    state, transition = next_state(stored, PowerStatus.OFF, went_off, kyiv(2026, 10, 1, 14, 5), "99%", True)
-    assert transition.at == went_off and transition.detected_late
+    state, transition = next_state(stored, PowerStatus.OFF, went_off, kyiv(2026, 10, 1, 14, 5), "99%")
+    assert transition.at == went_off
     assert state == PowerState(PowerStatus.OFF, went_off)
 
 
-def test_live_transition_is_not_late():
+def test_live_transition_measures_the_outage():
     stored = PowerState(PowerStatus.OFF, kyiv(2026, 10, 1, 9))
-    _, transition = next_state(stored, PowerStatus.ON, kyiv(2026, 10, 1, 10), kyiv(2026, 10, 1, 10, 0, 1), "80%", False)
-    assert not transition.detected_late
+    _, transition = next_state(stored, PowerStatus.ON, kyiv(2026, 10, 1, 10), kyiv(2026, 10, 1, 10, 0, 1), "80%")
     assert transition.duration_seconds == 3600
 
 
 def test_clock_skew_never_goes_back_in_time():
     stored = PowerState(PowerStatus.ON, kyiv(2026, 10, 1, 10))
-    _, transition = next_state(stored, PowerStatus.OFF, kyiv(2026, 10, 1, 9), kyiv(2026, 10, 1, 10, 5), "N/A", False)
+    _, transition = next_state(stored, PowerStatus.OFF, kyiv(2026, 10, 1, 9), kyiv(2026, 10, 1, 10, 5), "N/A")
     assert transition.at == stored.since
 
 

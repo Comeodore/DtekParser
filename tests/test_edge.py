@@ -258,7 +258,7 @@ def test_dtek_news_expires_sooner_than_power_messages(settings):
     snapshot = Snapshot("kem", now, ("GPV4.1",), (one(date(2026, 10, 2), off=[8]),), None, "", "")
     event = ScheduleEvent(date(2026, 10, 2), ScheduleChange.PUBLISHED, snapshot.days[0], None)
     news = router.for_events(settings.source("kem"), [event], snapshot, now)
-    power = router.for_power(PowerTransition(PowerStatus.OFF, now, now - timedelta(hours=1), "80%", False),
+    power = router.for_power(PowerTransition(PowerStatus.OFF, now, now - timedelta(hours=1), "80%"),
                              snapshot, now)
     assert {m.expires_at for m in news} == {now + timedelta(minutes=15)}
     assert {m.expires_at for m in power} == {now + timedelta(hours=6)}
@@ -439,7 +439,7 @@ def test_reserve_power_messages_are_the_home_services():
     assert power_call(site, kyiv(2026, 10, 1, 18, 30), first["state"], True, kyiv(2026, 10, 1, 18, 29))["texts"] == []
     # Gone at 19:01, seen a minute later: worded as at home, with the schedule's end, and not as a late notice.
     off = power_call(site, kyiv(2026, 10, 1, 19, 2), first["state"], False, kyiv(2026, 10, 1, 19, 1))
-    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 19, 1), kyiv(2026, 10, 1, 7, 30), "71%", False)
+    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 19, 1), kyiv(2026, 10, 1, 7, 30), "71%")
     snapshot = brain._snapshot({"source": "kem", "building": "43", "answer": site.answer, "fact": site.fact,
                                 "names": {"GPV4.1": "Черга 4.1"}}, kyiv(2026, 10, 1, 19, 2))
     assert off["texts"] == [render_power(transition, snapshot, kyiv(2026, 10, 1, 19, 2), "en")]
@@ -469,7 +469,7 @@ def test_reserve_words_the_power_from_the_pushed_baseline():
 
 
 def test_home_sends_the_power_messages_with_the_reserve_configured():
-    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 19, 1), kyiv(2026, 10, 1, 7, 30), "71%", False)
+    transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 19, 1), kyiv(2026, 10, 1, 7, 30), "71%")
     plain = Router(load_settings(BASE_ENV))
     assert len(plain.for_power(transition, None, kyiv(2026, 10, 1, 19, 2))) == 2
     with_reserve = Router(load_settings({**BASE_ENV, "EDGE_URL": "https://edge.test", "EDGE_KEY": "k"}))

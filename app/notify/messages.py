@@ -45,8 +45,6 @@ TEXT = {
         "at": "",
         "unscheduled": "⚠️ Unscheduled outage",
         "dtek": "DTEK",
-        "late_off": "ℹ️ Noticed after a reconnect, power went off at {time}",
-        "late_on": "ℹ️ Noticed after a reconnect at {time}",
     },
     "uk": {
         "today_published": "Графік на сьогодні опубліковано",
@@ -81,8 +79,6 @@ TEXT = {
         "at": "о ",
         "unscheduled": "⚠️ Поза графіком",
         "dtek": "ДТЕК",
-        "late_off": "ℹ️ Помічено після перепідключення, світло зникло о {time}",
-        "late_on": "ℹ️ Помічено після перепідключення о {time}",
     },
 }
 
@@ -265,7 +261,6 @@ def scheduled_end(snapshot: Optional[Snapshot], at: datetime, lang: str) -> Opti
 def render_power(transition: PowerTransition, snapshot: Optional[Snapshot], now: datetime, lang: str) -> str:
     battery = escape(transition.battery)
     duration = format_duration(transition.duration_seconds, lang)
-    at_text = transition.at.astimezone(KYIV_TZ).strftime("%H:%M")
 
     if transition.status is PowerStatus.ON:
         text = (
@@ -276,8 +271,6 @@ def render_power(transition: PowerTransition, snapshot: Optional[Snapshot], now:
         upcoming = next_outage_text(snapshot, now, lang)
         if upcoming:
             text += f"\n\n📅 {_t(lang, 'next_outage')}: <b>{upcoming}</b>"
-        if transition.detected_late:
-            text += "\n\n" + _t(lang, "late_on").format(time=at_text)
         return text
 
     text = (
@@ -298,6 +291,4 @@ def render_power(transition: PowerTransition, snapshot: Optional[Snapshot], now:
         if outage.end:
             detail += f", {_t(lang, 'until')} {_moment(outage.end, now, lang)}"
         text += f"\n{OUTAGE_ICONS[outage.kind]} {_t(lang, 'dtek')}: {detail}"
-    if transition.detected_late:
-        text += "\n\n" + _t(lang, "late_off").format(time=at_text)
     return text

@@ -78,8 +78,8 @@ class PowerMonitor:
         self._warned_unavailable = False
         self._input_source: Optional[str] = None
         # A 0 V reading waiting for the input source to tell an outage from a GX without data:
-        # (its last_changed, whether it came in a snapshot), and the fallback that decides it after CONFIRM_S.
-        self._low: Optional[tuple[datetime, bool]] = None
+        # its last_changed, and the fallback that decides it after CONFIRM_S.
+        self._low: Optional[datetime] = None
         self._confirm: Optional[asyncio.Task] = None
 
     @property
@@ -199,13 +199,13 @@ class PowerMonitor:
         for entity in filter(None, entities):
             if entity in added:
                 state = added[entity]
-                await self._observe(entity, state.get("s"), state.get("lc") or state.get("lu"), from_snapshot=True)
+                await self._observe(entity, state.get("s"), state.get("lc") or state.get("lu"))
             if entity in changed:
                 plus = changed[entity].get("+") or {}
                 if "s" in plus:
-                    await self._observe(entity, plus["s"], plus.get("lc") or plus.get("lu"), from_snapshot=False)
+                    await self._observe(entity, plus["s"], plus.get("lc") or plus.get("lu"))
 
-    async def _observe(self, entity: str, value: object, changed_ts: Optional[float], from_snapshot: bool) -> None:
+    async def _observe(self, entity: str, value: object, changed_ts: Optional[float]) -> None:
         if entity == self._config.battery_entity:
             self._battery = parse_battery(value)
             self.battery_soc = parse_number(value)
@@ -225,11 +225,11 @@ class PowerMonitor:
             return
         changed_at = datetime.fromtimestamp(changed_ts, KYIV_TZ) if changed_ts else self._clock()
         if status is PowerStatus.OFF and self._config.input_source_entity:
-            self._low = (changed_at, from_snapshot)
+            self._low = changed_at
             await self._settle()
             return
         self._drop_low()
-        await self._take(status, changed_at, from_snapshot)
+        await self._take(status, changed_at)
 
     async def _settle(self) -> None:
         """Decides a 0 V reading by the AC input: an outage once it reads NOT_CONNECTED, no reading at all while it
@@ -241,9 +241,9 @@ class PowerMonitor:
             self._unusable("The GX has no data from the inverter (input source UNKNOWN), so its 0 V is no outage")
             return
         if self._input_source == INPUT_NOT_CONNECTED:
-            changed_at, from_snapshot = self._low
+            changed_at = self._low
             self._drop_low()
-            await self._take(PowerStatus.OFF, changed_at, from_snapshot)
+            await self._take(PowerStatus.OFF, changed_at)
             return
         if self._confirm is None:
             self._confirm = asyncio.create_task(self._confirm_later())
@@ -257,15 +257,15 @@ class PowerMonitor:
         logger.warning(f"0 V and the input source still {self._input_source!r} after {self.CONFIRM_S:.0f}s: "
                        f"taking it as an outage")
         try:
-            await self._take(PowerStatus.OFF, *low)
+            await self._take(PowerStatus.OFF, low)
         except Exception as e:
             logger.error(f"Power OFF after the input source wait failed: {type(e).__name__}: {e}")
 
-    async def _take(self, status: PowerStatus, changed_at: datetime, from_snapshot: bool) -> None:
+    async def _take(self, status: PowerStatus, changed_at: datetime) -> None:
         self._warned_unavailable = False
         if self._state is not None and status == self._state.status:
             return
-        await self.apply(status, changed_at, self._clock(), from_snapshot)
+        await self.apply(status, changed_at, self._clock())
 
     def _unusable(self, why: str) -> None:
         if not self._warned_unavailable:
@@ -281,10 +281,10 @@ class PowerMonitor:
             self._confirm.cancel()
             self._confirm = None
 
-    async def apply(self, status: PowerStatus, changed_at: datetime, now: datetime, from_snapshot: bool) -> None:
+    async def apply(self, status: PowerStatus, changed_at: datetime, now: datetime) -> None:
         async with self._store.transaction() as tx:
             stored = await tx.load_power_state()
-            state, transition = next_state(stored, status, changed_at, now, self._battery, from_snapshot)
+            state, transition = next_state(stored, status, changed_at, now, self._battery)
             changed = state != stored
             if changed:
                 await tx.save_power_state(state)
@@ -299,6 +299,6 @@ class PowerMonitor:
             logger.info(f"Power state initialised: {state.status.name}")
             return
         logger.info(f"Power {transition.status.name} at {transition.at.astimezone(KYIV_TZ):%H:%M:%S} "
-                    f"after {transition.duration_seconds:.0f}s{' (noticed late)' if transition.detected_late else ''}")
+                    f"after {transition.duration_seconds:.0f}s")
         if messages and self._on_messages:
             self._on_messages()
