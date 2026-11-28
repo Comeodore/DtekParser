@@ -15,7 +15,7 @@ import logging
 import statistics
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Callable, Optional, Protocol
 
@@ -297,7 +297,9 @@ class InverterMonitor:
                 await tx.save_power_state(state, GRID_SLOT)
             messages = []
             if transition is not None and self.config.notify_grid and self._router is not None:
-                messages = self._router.for_grid(self.source, transition, self._snapshot(), now)
+                # The krem chats get no "noticed after a reconnect" line (the owner's call, 28.11.2026).
+                shown = replace(transition, detected_late=False)
+                messages = self._router.for_grid(self.source, shown, self._snapshot(), now)
             await tx.enqueue(messages)
         self._grid = state
         self._grid_seen = True
