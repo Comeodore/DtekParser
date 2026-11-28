@@ -6,7 +6,7 @@ happened while we were disconnected) are covered by unit tests.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
 from typing import Optional
 
@@ -29,16 +29,11 @@ class PowerTransition:
     at: datetime
     previous_since: datetime
     battery: str
-    # Seen in the snapshot HA sends on (re)subscribe rather than live.
-    detected_late: bool
 
     @property
     def duration_seconds(self) -> float:
         return (self.at - self.previous_since).total_seconds()
 
-
-# A change HA reports this long after it happened is shown with its own time.
-LATE_THRESHOLD = timedelta(seconds=90)
 
 # The inverter's AC input (Venus /Ac/ActiveIn/Source) as the HA `victron` integration names it. In an outage the
 # voltage drops to 0 and the input reads NOT_CONNECTED 0-2 s later. While the GX has no data from the inverter (a
@@ -76,7 +71,6 @@ def next_state(
     changed_at: datetime,
     now: datetime,
     battery: str,
-    from_snapshot: bool,
 ) -> tuple[PowerState, Optional[PowerTransition]]:
     """Apply an observed status; returns the state to store and the transition, if any.
 
@@ -90,6 +84,5 @@ def next_state(
         return stored, None
 
     at = min(max(changed_at, stored.since), now)
-    late = from_snapshot or now - at > LATE_THRESHOLD
-    transition = PowerTransition(status, at, stored.since, battery, late)
+    transition = PowerTransition(status, at, stored.since, battery)
     return PowerState(status, at), transition

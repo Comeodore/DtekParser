@@ -213,15 +213,14 @@ def power(request: dict) -> dict:
     reading that shows it was taken, ms; battery: "71%" or "N/A") and the schedule's context (see _context).
     Returns the next `state` and the message, if the power changed.
 
-    As at home: a first observation only sets the state; a reading is judged at its own time, so a minute-old one
-    is no late notice."""
+    As at home: a first observation only sets the state; a reading is judged at its own time."""
     now = _at(request["now"])
     stored = request.get("state")
     previous = PowerState(PowerStatus.ON if stored["on"] else PowerStatus.OFF, _at(stored["since"])) if stored else None
     observed = request["observed"]
     at = _at(observed["at"])
     state, transition = next_state(previous, PowerStatus.ON if observed["on"] else PowerStatus.OFF, at, at,
-                                   observed.get("battery") or "N/A", from_snapshot=False)
+                                   observed.get("battery") or "N/A")
     texts = []
     if transition is not None:
         texts.append(render_power(transition, _context(request), now, request["lang"]))

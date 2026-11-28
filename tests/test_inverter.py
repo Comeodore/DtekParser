@@ -167,7 +167,6 @@ async def test_grid_loss_and_return_reach_krem_chats():
     lost = store.queued()
     assert [m.chat_id for m in lost] == ["222", "333"]
     # The schedule has power off 18:00-21:00, so this is the scheduled outage and its end is known.
-    # A minute-old reading is not a late notice, so no "noticed after a reconnect" line either.
     assert lost[0].text == ("🔴 <b>Світло зникло</b>\n\n⏱ Було світло: <b>2 хв</b>\n🔋 Батарея: <b>88%</b>\n\n"
                             "⚡ За графіком, відновлення о <b>21:00</b>")
     assert store.data.power_slots[2] == PowerState(PowerStatus.OFF, off.at) and store.data.power is None
@@ -181,15 +180,14 @@ def test_ukrainian_durations_are_spaced_words():
     assert format_duration(2 * 86400 + 3 * 3600 + 5 * 60, "en") == "2d 3h 5m"
 
 
-async def test_grid_change_while_the_service_was_down_has_no_late_line():
+async def test_grid_change_while_the_service_was_down_keeps_its_real_time():
     store, now = MemoryStore(), [kyiv(2026, 10, 16, 18, 30)]
     store.data.power_slots[2] = PowerState(PowerStatus.ON, kyiv(2026, 10, 16, 9))
     monitor = grid_monitor(store, now)
     await monitor.restore()
     off = replace(parse_device_latest(device(), 100), at=kyiv(2026, 10, 16, 18, 29), grid_present=False)
     await monitor.poll(FakeReader(off))
-    text = store.queued()[0].text
-    assert text.startswith("🔴 <b>Світло зникло</b>") and "Помічено після перепідключення" not in text
+    assert store.queued()[0].text.startswith("🔴 <b>Світло зникло</b>\n\n⏱ Було світло: <b>9 год 29 хв</b>")
     assert store.data.power_slots[2] == PowerState(PowerStatus.OFF, off.at)
 
 
