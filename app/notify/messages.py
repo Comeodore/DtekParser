@@ -7,9 +7,13 @@ from typing import Iterable, Optional
 
 from app.dtek.models import DaySchedule, Line, Outage, OutageKind, Snapshot
 from app.engine.events import OutageChange, OutageEvent, ScheduleChange, ScheduleEvent
-from app.engine.periods import Period, continues_into, current_period, next_period, upcoming_periods
+from app.engine.periods import (
+    Period, continues_into, current_period, next_period, outage_periods, upcoming_periods,
+)
 from app.power.state import PowerStatus, PowerTransition
-from app.timeutil import KYIV_TZ, format_duration, format_moment, hhmm, minute_of_day, parse_dtek_datetime
+from app.timeutil import (
+    KYIV_TZ, MINUTES_IN_DAY, format_duration, format_moment, hhmm, minute_of_day, parse_dtek_datetime,
+)
 
 TEXT = {
     "en": {
@@ -137,11 +141,93 @@ def render_schedule(event: ScheduleEvent, snapshot: Snapshot, now: datetime, lan
 
     if event.change is ScheduleChange.CLEARED or event.schedule is None:
         title = _t(lang, "today_changed" if is_today else "tomorrow_cleared")
-        return f"📅 <b>{title}</b> ({label})\n\n{_t(lang, empty_key)}"
+        body = _t(lang, empty_key)
+    else:
+        title = _t(lang, f"{when}_{'published' if event.change is ScheduleChange.PUBLISHED else 'changed'}")
+        body = _day_body(lang, event.schedule, from_minute, next_day, empty_key)
+    parts = [f"📅 <b>{title}</b> ({label})", "\n".join(_moved(event, snapshot, now, lang)), body]
+    return "\n\n".join(p for p in parts if p)
 
-    key = f"{when}_{'published' if event.change is ScheduleChange.PUBLISHED else 'changed'}"
-    body = _day_body(lang, event.schedule, from_minute, next_day, empty_key)
-    return f"📅 <b>{_t(lang, key)}</b> ({label})\n\n{body}"
+
+# What a change did to the outage going on and the next one, said apart from the list: "12:00 → 13:00" is easy to
+# miss in a list that only shows the new times.
+
+def _timeline(today: Optional[Line], tomorrow: Optional[Line]) -> list[Period]:
+    """A line's outages today and tomorrow, in minutes from today's midnight; one over midnight is one."""
+    periods = outage_periods(today.slots) if today else []
+    for start, end in outage_periods(tomorrow.slots) if tomorrow else ():
+        start, end = start + MINUTES_IN_DAY, end + MINUTES_IN_DAY
+        if periods and periods[-1][1] == start:
+            periods[-1] = (periods[-1][0], end)
+        else:
+            periods.append((start, end))
+    return periods
+
+
+def _ongoing(periods: list[Period], minute: int) -> Optional[Period]:
+    return next((p for p in periods if p[0] <= minute < p[1]), None)
+
+
+def _begun_over(periods: list[Period], minute: int, other: Optional[Period]) -> Optional[Period]:
+    """The outage already begun that overlaps the other version's ongoing one: 08-12 moved to 08-13 at 12:05 is
+    over in the old version, but it is the one that moved."""
+    if other is None:
+        return None
+    return next((p for p in periods if p[0] <= minute and p[0] < other[1] and other[0] < p[1]), None)
+
+
+def _end_text(lang: str, end: int) -> str:
+    return f"{_t(lang, 'tomorrow_suffix')} {hhmm(end)}" if end > MINUTES_IN_DAY else hhmm(end)
+
+
+def _span_text(lang: str, period: Period) -> str:
+    start, end = period
+    if start >= MINUTES_IN_DAY:
+        return f"{_t(lang, 'tomorrow_suffix')} {hhmm(start)} – {hhmm(end)}"
+    if end > MINUTES_IN_DAY:
+        return f"{hhmm(start)} – {hhmm(end)} ({_t(lang, 'tomorrow_suffix')})"
+    return f"{hhmm(start)} – {hhmm(end)}"
+
+
+def _moved(event: ScheduleEvent, snapshot: Snapshot, now: datetime, lang: str) -> list[str]:
+    """When the outage going on would end and the next outage, before and after the change, where they differ.
+    Only when the change moved something already known: what is merely new is in the list below anyway. By the
+    schedule, not the power really there: the same text whether the home service or the reserve sends it."""
+    shown = event.schedule or event.previous
+    if shown is None:
+        return []
+    today = _today(now)
+    tomorrow = today + timedelta(days=1)
+    minute = minute_of_day(now)
+
+    def periods(version: Optional[DaySchedule], line: Line) -> list[Period]:
+        days = {today: snapshot.day(today), tomorrow: snapshot.day(tomorrow), event.day: version}
+        return _timeline(_same_line(days[today], line), _same_line(days[tomorrow], line))
+
+    rows = []
+    for i, line in enumerate(shown.lines):
+        suffix = f" ({_t(lang, 'line')} {i + 1})" if len(shown.lines) > 1 else ""
+        old, new = periods(event.previous, line), periods(event.schedule, line)
+        now_old, now_new = _ongoing(old, minute), _ongoing(new, minute)
+        end_old = (now_old or _begun_over(old, minute, now_new) or (None, None))[1]
+        end_new = (now_new or _begun_over(new, minute, now_old) or (None, None))[1]
+        next_old = next((p for p in old if p[0] > minute), None)
+        next_new = next((p for p in new if p[0] > minute), None)
+        moves = [
+            (f"🕐 {_t(lang, 'restoration')}{suffix}",
+             None if end_old is None else _end_text(lang, end_old),
+             None if end_new is None else _end_text(lang, end_new)),
+            (f"⏭ {_t(lang, 'next_outage')}{suffix}",
+             next_old and _span_text(lang, next_old),
+             next_new and _span_text(lang, next_new)),
+        ]
+        moves = [m for m in moves if m[1] != m[2]]
+        if any(before is not None for _, before, _ in moves):
+            # Both, once one is said: an outage that began earlier than it was due reads "Next outage: 12:00 –
+            # 14:00 → 18:00 – 22:00", which needs "Restoration: 14:00" beside it.
+            rows.extend(f"{label}: <b>{after}</b>" if before is None else f"{label}: {before} → <b>{after or '—'}</b>"
+                        for label, before, after in moves)
+    return rows
 
 
 def render_days(days: Iterable[DaySchedule], snapshot: Snapshot, now: datetime, lang: str) -> str:
