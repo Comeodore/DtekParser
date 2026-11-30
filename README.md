@@ -9,7 +9,10 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
 - **Schedules.** For each address ("source") it reads the hourly schedule
   and the current outage notice from dtek-kem / dtek-krem. Changes go to that
   source's chats through its bot: kem → `@light_comeodore_bot` (English),
-  krem → `@dtek_parser_bot` (Ukrainian).
+  krem → `@dtek_parser_bot` (Ukrainian). When a change moves the end of the
+  outage going on or the next outage the chats already knew of, a line above
+  the list says so ("🕐 Restoration: 12:00 → 13:00", "⏭ Next outage: … → …");
+  it goes by the schedule, not the power really there.
 - **Power.** It watches the Victron AC-input voltage in Home Assistant and
   reports outages and restores to the kem chats, with schedule context.
   0 V is an outage only once the AC input (`HA_INPUT_SOURCE_ENTITY`) reads

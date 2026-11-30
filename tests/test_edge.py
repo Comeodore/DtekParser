@@ -163,7 +163,9 @@ async def test_back_after_the_reserve_took_over_sends_nothing_twice(pipeline):
     site.fact = fact("01.10.2026 20:40", {DAY_OCT1: {"GPV4.1": hours()}, DAY_OCT2: {"GPV4.1": hours(8)}})
     clock["now"] = kyiv(2026, 10, 1, 20, 41)
     await collector.cycle()
-    assert texts(store) == ["📅 <b>Tomorrow's schedule updated</b> (02.10)\n\n🔴 08:00 – 09:00"]
+    assert texts(store) == ["📅 <b>Tomorrow's schedule updated</b> (02.10)\n\n"
+                            "⏭ Next outage: tomorrow 08:00 – 10:00 → <b>tomorrow 08:00 – 09:00</b>\n\n"
+                            "🔴 08:00 – 09:00"]
 
 
 async def test_back_while_the_reserve_stayed_idle_reports_the_difference(pipeline):
