@@ -99,7 +99,7 @@ the home service has gone quiet.
   the home service is away the cron notes the counter at those hours itself from its Deye reads
   (`kv.grid_day`, worker.js followGridDay, the same rule as at home: the last reading before the hour,
   the one after at most 10 minutes later). A tariff hour neither side saw leaves the total alone, as at
-  home. Only until when the battery lasts still needs the home service (deye-reserve). The Deye readings are the cron's
+  home. The Deye readings are the cron's
   (`kv.deye`), with the token the home service pushes with kem's baseline while that is good, else one
   of its own from the secrets `DEYE_APP_ID`, `DEYE_APP_SECRET`, `DEYE_EMAIL`, `DEYE_PASSWORD_SHA256`
   (the home service's `DEYE_*`), kept in `kv` until a day before it expires. dtek-brain parses the

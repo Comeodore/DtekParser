@@ -16,8 +16,7 @@ house's load, and writes it into the inverter.
 In order of priority:
 
 1. **Safety.** Never run the battery to shutdown during a scheduled
-   outage; keep a reserve for unscheduled ones; tell the owner when the
-   battery will not last.
+   outage; keep a reserve for unscheduled ones.
 2. **Cost.** Buy at the night tariff rather than the day one, use the
    sun rather than throw it away (zero export cuts PV once the battery
    is full).
@@ -54,8 +53,8 @@ the whole import, house and charger, under 4.5 kW.
   when the inverter loses or regains the grid.
 - **Live SOC, grid and load**: dtek-service `GET /api/v1/inverter/latest`
   (it polls Deye `device/latest` every ~72 s; deye-reserve does not poll
-  Deye for readings). Read at each replan and every 3 min for the battery
-  watch.
+  Deye for readings). Read at each replan and every 3 min for the
+  grid-charge samples.
 - **Sun**: Open-Meteo **irradiance on the panels' plane**
   (`global_tilted_irradiance`, tilt 30, azimuth 0 = south) from seven models
   (ECMWF, UKMO, GEM, ICON, GFS, Météo-France, CMA) plus the 51-run ECMWF
@@ -176,8 +175,7 @@ the whole import, house and charger, under 4.5 kW.
   in `docker logs deye-reserve`: `table for 26.10: 07–23 45% · 23–07 70% ⚡;
   in the inverter; Причина: …; chat: off` (`grep 'table for'`; or "takes
   over at 23:00", "write failed: …"). What still goes to the chat: the write alarm, now on every
-  write that fails for good (a table message used to carry it), and the
-  battery alert during an outage.
+  write that fails for good (a table message used to carry it).
 - **A day's table** (with table messages on), as a code block in Ukrainian, when the day's DTEK
   schedule is first published, and again whenever the table changes,
   whatever changed it (since 19.10; before, only DTEK changes were told,
@@ -211,21 +209,11 @@ the whole import, house and charger, under 4.5 kW.
   50 → 60% because the battery reached 100% and the calibration ended.
   Expect about 1–3 extra messages a day, the morning night change among
   them.
-- **The battery during an outage** ("🪫 Батареї може не вистачити до
-  ввімкнення світла", no full stops; to every krem chat since 25.10:
-  the owner's and `KREM_CHAT_IDS`, or `DEYE_RESERVE_ALERT_CHAT_IDS`):
-  every 3 min the reading is looked at; without the grid, if at the
-  house's load (mean of the last 30 min, minus PV) the battery reaches
-  the 10% shutdown (20% until 24.10) before the scheduled end + 30 min
-  (an outage not in the schedule: 2 h from now), the chats hear it once
-  per outage, and again if DTEK moves the end. It is not tied to a SOC:
-  the day's 45% floor only holds while the grid is there, in an outage the
-  battery runs on down to 10%. On 07–18.10 this fires exactly once: 16.10
-  09:05, 30% at 887 W, empty ~10:10, outage until 11:30. From the alert
-  until the grid is back, deye-reserve's `/battery` gives the time it
-  lasts at the present load (each 3-min look), and the krem mini app shows
-  it to everyone in the diagram: "🪫 При поточному споживанні заряду
-  вистачить до 10:10".
+- **The battery during an outage**: no message since 02.12.2026. The alert
+  ("🪫 Батареї може не вистачити до ввімкнення світла" to every krem chat
+  once the battery would not last until the grid was due back, and until
+  when it lasts in the krem mini app, `/battery`) was removed at the
+  owner's request as not needed; it had fired once in 30 days (13.11).
 
 ## When it replans
 
@@ -246,8 +234,8 @@ the whole import, house and charger, under 4.5 kW.
 
 - `reserve-data/journal.jsonl`: every replan (inputs, candidates and their
   prices, expected and pessimistic results, the table now and every day's
-  table, when tomorrow's takes over, write outcome), write, message and
-  battery alert.
+  table, when tomorrow's takes over, write outcome), write and message
+  (battery alerts until 02.12.2026).
 - `reserve-data/solcast.jsonl`: Solcast's forecasts of 18–24.10, kept as
   they were; nothing writes there any more.
 - `GET 127.0.0.1:9997/plan` (with `written_table`, `last_write` and

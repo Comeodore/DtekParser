@@ -18,11 +18,8 @@ for it. With DEYE_RESERVE_TABLE_MESSAGES=true the owner gets that news in the
 chat: the final table, sent once it is in the inverter (a line says so only
 when it is not), the reason under it. Off (the default), the krem mini app
 shows the owner the tables and the last reason (/plan). Either way the owner
-hears about a write that failed, and during an outage every krem chat hears
-when the battery will not last until the grid is due back at the house's
-present load (from then on the mini app shows until when, /battery). The
-reasons behind every decision go to the journal (data/journal.jsonl), for
-the daily review.
+hears about a write that failed. The reasons behind every decision go to the
+journal (data/journal.jsonl), for the daily review.
 """
 from __future__ import annotations
 
@@ -38,8 +35,8 @@ from deye_reserve.deye import ORDER_DONE, ORDER_ERRORS, ORDER_FINAL, DeyeError, 
 from deye_reserve.inputs import (Forecast, InputError, LoadProfile, Schedule, changed_days, combine_forecast,
                                  load_profile, parse_schedule, rank_models)
 from deye_reserve.journal import Journal
-from deye_reserve.messages import (Report, change_reasons, log_line, night_line, render_alarm, render_battery,
-                                   render_charge, render_days, table_line)
+from deye_reserve.messages import (Report, change_reasons, log_line, night_line, render_alarm, render_charge,
+                                   render_days, table_line)
 from deye_reserve.planner import Inputs, Planner, Table, local, safe_table, table_now, window
 from deye_reserve.state import (load_state, read_json, save_state, table_to_list, tables_from_dict, tables_to_dict,
                                 write_json)
@@ -85,8 +82,6 @@ class ReserveService:
     WRITE_BACKOFF = timedelta(minutes=30)
     # Without a fresh plan (no schedule, forecast or reading) the last one is held this long, then 90/45.
     KEEP_PLAN = timedelta(hours=6)
-    # The battery watch during an outage: the load is the mean of this window of readings.
-    WATCH_WINDOW = timedelta(minutes=30)
     # Grid charging seen by the watch: the battery taking this much with the grid on and no sun to speak of.
     CHARGE_MIN_W = 1000
     CHARGE_SAMPLE_DAYS = 7
@@ -95,14 +90,13 @@ class ReserveService:
     CHARGE_REPORT_MIN = 20          # the first charge with the new settings is told after this long
 
     def __init__(self, config: Config, sources: Sources, deye: Deye, messenger: Messenger,
-                 clock=now_kyiv, sleep=asyncio.sleep, alerts: Optional[Messenger] = None):
+                 clock=now_kyiv, sleep=asyncio.sleep):
         self.cfg = config
         self.p = config.params
         self.planner = Planner(config.params)
         self.sources = sources
         self.deye = deye
         self.messenger = messenger              # the owner's chat
-        self.alerts = alerts or messenger       # every krem chat: the battery will not last
         self._clock = clock
         self._sleep = sleep
         self._state_path = config.data_dir / "state.json"
@@ -137,13 +131,7 @@ class ReserveService:
         self._write_blocked_until: Optional[datetime] = None
         self._next_switch: Optional[datetime] = None       # tomorrow's table takes over
         self._next_watch = now
-        self._readings: list[tuple[datetime, float, float]] = []    # (at, load W, PV W)
         self._charge_run: list[list] = []                             # the grid charge under way, as samples
-        self._off_since: Optional[datetime] = None
-        # After the battery alert of an outage, until the grid is back: how long the battery lasts at the
-        # present load, for the krem mini app (/battery).
-        self._warned = False
-        self.battery: Optional[dict] = None
 
     # ---- caches ----
 
@@ -575,13 +563,10 @@ class ReserveService:
                                      for t, v in p.expected.soc_at.items()})
         self.journal.add("replan", now, **row)
 
-    # ---- the battery during an outage ----
+    # ---- the grid charge, watched ----
 
     async def watch(self, now: datetime) -> None:
-        """A reading every few minutes; without the grid, a warning to every krem chat when at the present load
-        the battery will not last until the grid is due back (the scheduled end plus a margin, or a while when
-        the outage is not in the schedule). Once per outage, and again if DTEK moves its end. From the warning
-        until the grid is back, `battery` says when it runs down to the shutdown SOC at the present load."""
+        """A reading every few minutes, for the grid charge samples (_watch_charge)."""
         self._next_watch = now + timedelta(seconds=self.cfg.watch_s)
         try:
             reading = (await self.sources.inverter()).get("reading")
@@ -593,40 +578,7 @@ class ReserveService:
         at = datetime.fromisoformat(reading["at"])
         if now - at > self.READING_MAX_AGE:
             return
-        if not self._readings or self._readings[-1][0] != at:
-            self._readings.append((at, float(reading.get("load_w") or 0), float(reading.get("pv_w") or 0)))
-        self._readings = [r for r in self._readings if r[0] >= now - self.WATCH_WINDOW]
         await self._watch_charge(reading, at, now)
-        if reading.get("grid_present") is not False:
-            self._off_since, self._warned, self.battery = None, False, None
-            return
-        self._off_since = self._off_since or at
-        net = sum(max(0.0, load - pv) for _, load, pv in self._readings) / len(self._readings)
-        soc = float(reading["soc"])
-        if net < 50:
-            self.battery = None         # next to nothing drawn: no time to speak of
-            return
-        p = self.p
-        hours = max(0.0, soc - p.shutdown_soc) / 100 * p.capacity_kwh * p.efficiency / (net / 1000)
-        empty = at + timedelta(hours=hours)
-        outage = await self._scheduled_outage(now)
-        if outage is not None:
-            back, key = outage[1], f"{outage[0].isoformat()}/{outage[1].isoformat()}"
-            until = back + timedelta(minutes=self.cfg.alert_margin_min)
-        else:
-            back, key = None, f"off/{self._off_since.isoformat()}"
-            until = now + timedelta(hours=self.cfg.alert_unscheduled_h)
-        if empty < until and key not in self.state.alerts and \
-                await self.alerts.send(render_battery(soc, net, empty, back)):
-            self.state.alerts = (self.state.alerts + [key])[-20:]
-            self.journal.add("alert", now, soc=soc, load_w=round(net), empty=empty.isoformat(),
-                             back=back.isoformat() if back else None, key=key)
-            logger.warning(f"battery alert: {soc:.0f}% at {net:.0f} W lasts until {local(empty):%H:%M}")
-            self._save()
-        self._warned = self._warned or key in self.state.alerts
-        if self._warned:
-            self.battery = {"at": at.isoformat(), "soc": soc, "load_w": round(net), "empty_at": empty.isoformat(),
-                            "back_at": back.isoformat() if back else None}
 
     def charge_kw(self) -> float:
         """The grid charge rate to plan with: the median the charger reached over the last week (below 90%,
@@ -667,16 +619,6 @@ class ReserveService:
                 logger.info(f"first grid charge with the new settings told ({len(run)} samples)")
                 self._save()
         self._charge_run = []
-
-    async def _scheduled_outage(self, now: datetime):
-        """The scheduled outage the house is in now (one that should have started up to 30 min ago counts)."""
-        try:
-            schedule = parse_schedule(await self.sources.schedule(), self.cfg.group, now,
-                                      timedelta(hours=self.cfg.schedule_max_age_h))
-        except Exception as e:
-            logger.info(f"battery watch without a schedule: {type(e).__name__}: {e}")
-            return None
-        return next(((a, b) for a, b in schedule.outages if a - timedelta(minutes=30) <= now < b), None)
 
     async def device_sn(self) -> str:
         if self.cfg.device_sn:
@@ -777,11 +719,6 @@ class ReserveService:
 
     # ---- status ----
 
-    def battery_payload(self) -> Optional[dict]:
-        """After the battery alert, while the grid is away: when the battery reaches the shutdown SOC at the
-        present load, for the krem mini app."""
-        return self.battery
-
     def sun_today(self) -> Optional[dict]:
         """Today's PV forecast in kWh, for the krem mini app (dtek-service shows it next to the panels' output),
         and `days`, every day from today on that the forecast covers, which dtek-service pushes to the reserve on
@@ -812,7 +749,6 @@ class ReserveService:
             "write": self.cfg.write,
             "writes_today": self.state.writes_on(local(now).date()),
             "next_switch": self._next_switch.isoformat() if self._next_switch else None,
-            "watch": {"readings": len(self._readings), "off_since": self._off_since.isoformat() if self._off_since else None},
             "deye_calls": getattr(self.deye, "calls", None),
             "charge": {"kw": self.charge_kw(), "samples": len(self.state.charge_samples),
                        "report_due": self.state.charge_report_due},

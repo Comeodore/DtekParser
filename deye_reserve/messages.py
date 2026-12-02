@@ -218,17 +218,6 @@ def night_line(ctx: dict, day: date) -> str:
     return f"ніч під {day:%d.%m}: прогноз сонця {sun[0]:.1f} кВт·год (песимістично {sun[1]:.1f})"
 
 
-def render_battery(soc: float, load_w: float, empty_at: datetime, back_at: Optional[datetime]) -> str:
-    """The battery will not last until the grid is due back at the house's present load. For every krem chat;
-    no full stops at the ends of lines."""
-    lines = ["🪫 <b>Батареї може не вистачити до ввімкнення світла</b>",
-             f"Заряд {soc:.0f}%, навантаження ~{load_w:.0f} Вт: вистачить приблизно до {local(empty_at):%H:%M}"]
-    lines.append(f"За графіком світло з'явиться о {local(back_at):%H:%M}" if back_at is not None
-                 else "Світла немає поза графіком")
-    lines.append("Варто зменшити навантаження")
-    return "\n".join(lines)
-
-
 def render_charge(samples: Sequence[list], params) -> str:
     """The first grid charge with Grid Charge 80 A and Grid Peak Shaving: what the grid gave, what the battery
     took, and whether the import stayed under the limit. Samples: [at, battery W, grid W, house W, SOC]."""
