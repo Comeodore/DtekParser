@@ -86,7 +86,7 @@ class Service:
         if settings.power is not None:
             power_source = self.collectors[settings.power.source]
             self.power = PowerMonitor(
-                settings.power, self.store, self.router, snapshot=lambda: power_source.latest,
+                settings.power, self.store, self.router, snapshot=lambda: power_source.shown()[0],
                 on_messages=self.outbox.wake,
                 energy=self.energy is not None, on_energy=self.energy.noted if self.energy else None,
             )
@@ -96,7 +96,7 @@ class Service:
         if settings.deye is not None:
             inverter_source = self.collectors[settings.deye.source]
             self.inverter = InverterMonitor(
-                settings.deye, store=self.store, router=self.router, snapshot=lambda: inverter_source.latest,
+                settings.deye, store=self.store, router=self.router, snapshot=lambda: inverter_source.shown()[0],
                 on_messages=self.outbox.wake,
                 on_grid=lambda t: self.reserve.fire("grid", "back" if t.status is PowerStatus.ON else "lost"),
                 grid_day_path=os.path.join(settings.state_dir, f"grid-day-{settings.deye.source}.json"),
@@ -105,9 +105,29 @@ class Service:
                 inverter, shown_with = self.inverter, settings.deye.batteries_source
                 self.edge.deye = lambda source: inverter.reserve_access() if source == shown_with else None
                 self.edge.inverter = self.inverter_day
+                self.edge.grid_marks = self.take_grid_marks
         if self.edge is not None:
             self.edge.power = self.power_state
+            self.edge.readings = self.reserve_readings
         self._tasks: list[asyncio.Task] = []
+
+    def reserve_readings(self, source: str) -> dict:
+        """This service's newest readings for the reserve's stand-in page of a source: kem's Victron from Home
+        Assistant, the Deye items its page draws from."""
+        body = {}
+        if self.power is not None and self.power.source == source:
+            body["victron"] = self.power.reserve_victron(now_kyiv())
+        if self.inverter is not None:
+            body["deye_items"] = self.inverter.reserve_items(source)
+        return {k: v for k, v in body.items() if v is not None}
+
+    def take_grid_marks(self, source: str, marks: dict) -> None:
+        """The tariff hours' counter the reserve noted while this service was away, for the hours missed here."""
+        if self.inverter is None or self.inverter.source != source:
+            return
+        taken = self.inverter.grid_day.fill(marks.get("day"), marks.get("marks"))
+        if taken:
+            logger.info(f"[{source}] grid today at {', '.join(f'{h:02d}:00' for h in taken)} taken from the reserve")
 
     def power_slots(self) -> list[tuple[str, int]]:
         """The sources whose power gone or back this service messages, with their power_events slot."""

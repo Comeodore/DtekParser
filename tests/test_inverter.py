@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.api import create_app
 from app.config import ConfigError, load_settings
 from app.inverter.deye import DeyeError, Fetch, InverterMonitor, InverterReading, parse_device_latest
+from app.inverter.grid_day import GridDay
 from app.notify.router import Router
 from app.power.state import PowerState, PowerStatus
 from app.service import Service
@@ -301,3 +302,37 @@ def test_reserve_reads_the_batteries_with_the_token_in_use():
     alone = InverterMonitor(deye_config())
     alone.cloud = SharedToken(("tok", kyiv(2026, 12, 1)))
     assert alone.reserve_access() is None
+
+
+async def test_the_reserve_gets_the_deye_items_each_page_draws_from():
+    monitor = InverterMonitor(load_settings({**BASE_ENV, **DEYE_ENV, **BATTERIES_ENV}).deye,
+                              clock=lambda: kyiv(2026, 10, 16, 18, 10))
+    main = parse_device_latest(device(), 100)
+    item = lambda sn, at: {"deviceSn": sn, "collectionTime": at}     # noqa: E731
+    assert monitor.reserve_items("krem") is None
+    await monitor.poll(FakeReader(Fetch(main, {}, {"M": item("M", 100), "2407244424": item("2407244424", 90),
+                                                   "2407244735": item("2407244735", 80)}, "M")))
+    assert monitor.reserve_items("krem") == [item("M", 100)]
+    assert monitor.reserve_items("kem") == [item("2407244424", 90), item("2407244735", 80)]
+    # Each inverter's newest stays: an older answer does not take its place.
+    await monitor.poll(FakeReader(Fetch(main, {}, {"2407244424": item("2407244424", 70),
+                                                   "2407244735": item("2407244735", 95)}, "M")))
+    assert monitor.reserve_items("kem") == [item("2407244424", 90), item("2407244735", 95)]
+    assert monitor.reserve_items("other") is None
+
+
+def test_the_reserves_grid_marks_fill_only_the_hours_missed(tmp_path):
+    path = str(tmp_path / "grid-day-krem.json")
+    own = GridDay(23, 7, path)
+    own.add("2026-12-02", {"23": 9.0})
+    own._save()
+    # Claimed at the start, before the monitor restores: the file's own mark stays, the missed hour is taken.
+    grid = GridDay(23, 7, path)
+    assert grid.fill("2026-12-02", {"7": 1.4, "23": 8.0}) == [7]
+    assert grid.payload()["marks"] == {"23": 9.0, "7": 1.4}
+    again = GridDay(23, 7, path)
+    again.restore()
+    assert again.payload()["marks"] == {"23": 9.0, "7": 1.4}                 # saved
+    assert grid.fill("2026-12-01", {"7": 3.0}) == []                         # an earlier day's: left out
+    assert grid.fill("2026-12-03", {"7": 2.0}) == [7] and grid.payload()["marks"] == {"7": 2.0}
+    assert grid.fill("2026-12-03", {}) == [] and grid.fill(None, {"7": 1}) == [] and grid.fill("x", {"7": 1}) == []

@@ -6,18 +6,19 @@ It is bundled with the modules it imports, so nothing here may need the browser,
 
 One thing the reserve sends that this service does not: the schedules themselves. The mini app shows them while
 this service runs, but it is down with it, so while the reserve is in charge the chats get today's and
-tomorrow's schedule as text each time they are first seen or come to differ from what the chats were last
-shown, even when there is no change to report: on taking a source over, when schedules apply again after an
-emergency without them, when tomorrow is published with no outages.
+tomorrow's schedule as text each time they come to differ from what the chats were last shown, even when there
+is no change to report: when schedules apply again after an emergency without them, when tomorrow is published
+with no outages. A turn starts from the days the home service last pushed (worker.js), which the chats have seen.
 
 While this service is away the reserve also says when the power is gone or back (`power`): kem's from its Victron
 as VRM has it, krem's from its Deye inverter, judged and worded as this service does with Home Assistant and the
 inverter, going on from the state this service last pushed.
 
-The mini app itself is stood in for as well: `page` gives its data from the reserve's last read, with kem's
-Victron as VRM has it for the power really there and the home battery, the building's Deye inverters in kem's
-batteries row and krem's inverter diagram, from Deye Cloud, with today's grid by tariff and the sun forecast
-that this service pushed (and the tariff hours the worker noted itself meanwhile).
+The mini app itself is stood in for as well: `page` gives its data from the newer of the reserve's last read and
+this service's last push, with kem's Victron (VRM or this service's Home Assistant, the newer) for the power really
+there and the home battery, the building's Deye inverters in kem's batteries row and krem's inverter diagram, from
+Deye Cloud, with today's grid by tariff and the sun forecast that this service pushed (and the tariff hours the
+worker noted itself meanwhile).
 """
 from __future__ import annotations
 
@@ -175,16 +176,18 @@ def inverter_now(deye: Optional[dict], now: datetime, home: Optional[dict] = Non
 
 
 def page(request: dict) -> dict:
-    """The mini app's data while the home service's own is down. request: source, now (ms), building, answer,
-    fact, names and read_at (ms) of the reserve's last good read, lang, `victron` (kem) and `deye`, whose `main`
-    is the inverter of the diagram (krem) and `batteries` the batteries row's (kem); see power_now. For the
-    diagram also `inverter`, what the home service last pushed for it, and `grid_day`, the worker's own marks;
-    see inverter_now."""
+    """The mini app's data while the home service's own is down. request: source, now (ms), lang, and DTEK's data,
+    whichever is newer: the home service's last pushed `snapshot` (Snapshot.to_dict) or the reserve's last good
+    read (building, answer, fact, names); read_at (ms) is when that was read. Also `victron` (kem) and `deye`,
+    whose `main` is the inverter of the diagram (krem) and `batteries` the batteries row's (kem); see power_now.
+    For the diagram also `inverter`, what the home service last pushed for it, and `grid_day`, the worker's own
+    marks; see inverter_now."""
     now = _at(request["now"])
     read_at = _at(request["read_at"])
     actual, batteries = power_now(request.get("victron"), request.get("deye"), now)
     inverter = inverter_now(request.get("deye"), now, request.get("inverter"), request.get("grid_day"))
-    payload = page_payload(_snapshot(request, read_at), now, request["source"], request["lang"],
+    snapshot = Snapshot.from_dict(request["snapshot"]) if request.get("snapshot") else _snapshot(request, read_at)
+    payload = page_payload(snapshot, now, request["source"], request["lang"],
                            now - read_at < PAGE_STALE, read_at, inverter, batteries, actual)
     payload["reserve"] = True
     return payload

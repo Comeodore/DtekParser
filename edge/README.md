@@ -26,11 +26,20 @@ the home service has gone quiet.
 - **The home service pushes.** After each good cycle (a successful DTEK read, about once a
   minute) a source of dtek-service sends the worker its detector baseline and the source's bot
   token, chats, language, `notify_outages`, the power state it holds for the source (`power`: on,
-  since when) and, for kem, its Deye token (`deye`) (`POST /home/<source>`, app/edge.py). A cycle that
-  failed sends only a sign of life with the power state (`{alive: true, power}`, at most once a
-  minute). The worker keeps them in D1 (`home`: `at` the last good push, `alive_at` the last of any
-  kind, `body` the push), and nothing else: no Durable Object is woken. The pushes go out to
-  `workers.dev`, so a broken tunnel does not count as the service being away.
+  since when) and, for kem, its Deye token (`deye`) (`POST /home/<source>`, app/edge.py). Since
+  02.12.2026 a push also carries the service's newest data for the stand-in page: the snapshot of
+  that cycle (`snapshot`), kem's Victron from Home Assistant (`victron`, as `kv.victron` keeps VRM's)
+  and the Deye items the source's page draws from (`deye_items`, device/latest as Deye gave them). A
+  cycle that failed sends only a sign of life (`{alive: true, power, victron, deye_items, inverter}`,
+  at most once a minute, each kept in place of the push's), with `known`, when the service's newest
+  DTEK data was read: the answer then has the reserve's own last good read when that is newer
+  (`read`), which the home service shows in its mini app while DTEK fails there (only shown: no
+  success, no detection, the alarm stands). The worker keeps them in D1 (`home`: `at` the last good
+  push, `alive_at` the last of any kind, `body` the push), and nothing else: no Durable Object is
+  woken, and no request is added. The pushes go out to `workers.dev`, so a broken tunnel does not
+  count as the service being away. A claim (below) is answered with the tariff hours' counter noted
+  here while the service was away (`grid_day`), for the hours it missed, so its own mini app splits
+  today's grid into night and day too.
 - **The cron, every minute, reads D1 only** (`home`, `edge`, `kv`) and does more only for a source
   whose home service has gone quiet: it wakes that source's object once the object must read
   (readsWanted: the last good push is 5 minutes old, or the reserve has the turn, or a stand-in page
@@ -72,12 +81,14 @@ the home service has gone quiet.
 - **The schedules themselves.** While the home service runs, its mini app shows today's and
   tomorrow's schedules; it is down with it. So while the reserve is in charge, the chats also get
   the schedules as text ("Графік на сьогодні" / "Today's schedule") whenever they have not seen
-  them as they are: on taking a source over, when schedules apply again after an emergency
-  without them, and when tomorrow is published with no outages. A day DTEK changed is already in
-  its "оновлено" message and is not sent twice. What the chats were shown (`shown`) is kept apart
-  from the turn, so a home service that comes and goes does not make the reserve repeat it. Added
-  on 04.11.2026, after kem's emergency without schedules turned into an outage by the schedule at
-  11:09 and the kem chats, with the lab off, had no way to see the day.
+  them as they are: when schedules apply again after an emergency without them, and when tomorrow is
+  published with no outages. A day DTEK changed is already in its "оновлено" message and is not sent
+  twice. A turn begins where the home service left the chats: they have seen the days of its last
+  pushed baseline (in its messages and its mini app), so taking a source over sends only what differs
+  from them (since 02.12.2026; before, every takeover sent today's schedule once more). Within a turn
+  what the chats were shown (`shown`) is the reserve's own. Added on 04.11.2026, after kem's
+  emergency without schedules turned into an outage by the schedule at 11:09 and the kem chats, with
+  the lab off, had no way to see the day.
 - **The mini app, stood in for (05.11.2026).** The Worker routes `dtek-schedule.comeodore.services/` (kem)
   and `dtek-krem-schedule.comeodore.services/` (krem) cover the page alone, `/` with no query (Telegram
   opens it so, its own data going after `#`); since 05.11.2026 ~04:41 Kyiv, before that `/*`. So the
@@ -88,10 +99,13 @@ the home service has gone quiet.
   module), and the page, finding the home server down the same way (or no answer in 8 s), asks
   `GET https://dtek-edge.maksymchuk-vladimir.workers.dev/page/<source>` for its data (CORS for that
   source's host only; `RESERVE_API` in the page). That data is built from D1 alone: dtek-brain's `page`
-  from the object's last good read (`edge.read`: the house, `read_at`, the house's part of the fact),
-  with `reserve: true`, which the page shows as a note with the time of that read. For kem it also has
-  the power really there and the batteries row: the Victron as the cron last read it from VRM
-  (`kv.victron`) and the building's Deye inverters (Elevator, Water); krem's page has the inverter
+  from the newer of the object's last good read (`edge.read`: the house, `read_at`, the house's part of
+  the fact) and the home service's last push (`snapshot`, since 02.12.2026: before, a page served just
+  after the lab went down showed the read of the reserve's last turn, often days old), with
+  `reserve: true`, which the page shows as a note with the time of that read. For kem it also has
+  the power really there and the batteries row: the Victron, the newer of the cron's VRM read
+  (`kv.victron`) and the home service's pushed `victron` (grid and battery each), and the building's
+  Deye inverters (Elevator, Water), each the newer of the cron's and the pushed `deye_items`; krem's page has the inverter
   diagram of Круглик (2511090098), and since 07.11.2026 today's grid by tariff (night / day) and the
   day's sun forecast as at home: krem's pushes carry them (`inverter`: the inverter's daily grid
   counter at 07:00 and 23:00 as the home service noted it, GridDay, and deye-reserve's P50 for each of
@@ -105,7 +119,9 @@ the home service has gone quiet.
   (the home service's `DEYE_*`), kept in `kv` until a day before it expires. dtek-brain parses the
   readings with the home service's own `app/inverter/reading.py`. A page served from here marks itself
   wanted (`edge.page_at`, at most once a minute), and for 10 minutes the cron reads the Victron and
-  Deye and the object DTEK for it, in case the home service is alive and only the tunnel is down; asking
+  Deye and the object DTEK for it, in case the home service is alive and only the tunnel is down; since
+  02.12.2026 only what the home service has not pushed fresh itself (its `snapshot`, a `victron` or
+  `deye_items` under 10 minutes old: pushedFresh), so a tunnel down costs no Durable Object time; asking
   `/page/<source>` marks nothing, so nothing on workers.dev can wake a read. One dtek-brain call serves
   the data for 20 s in an isolate. The page asks once a minute instead of every 10 s while its answers
   carry `reserve`, and leaves the owner's TOU table alone, which only the home service has. Both routes

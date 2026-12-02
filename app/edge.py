@@ -17,6 +17,14 @@ time, which airdanger needs.
 - The mini app. The reserve stands in for it while this service's own is down. krem's pushes also carry what its
   inverter diagram needs from here (`inverter`): today's grid by tariff so far and deye-reserve's sun forecast for
   the days ahead, so the stand-in page splits the grid into night and day and shows the forecast as this one does.
+  Every push also carries this service's newest data, so the stand-in page shows whichever is newer, this or the
+  reserve's own read, instead of the reserve's read from its last turn: the snapshot of the good cycle
+  (`snapshot`), kem's Victron from Home Assistant (`victron`) and the Deye items the source's page draws from
+  (`deye_items`). A sign of life carries the last two as well.
+- Back the other way, at no extra call. A sign of life is answered with the reserve's own read of DTEK when it is
+  newer than this service's (`read`): while DTEK fails here but not there, the mini app here shows it. A claim is
+  answered with the tariff hours' counter the reserve noted while this service was away (`grid_day`), so today's
+  grid splits into night and day here as well.
 
 A failed call leaves the service working as without the reserve: it would rather repeat a message than lose one.
 """
@@ -70,6 +78,19 @@ class Edge:
         # Per source, what the reserve's stand-in page needs to draw the inverter as here (set by Service): today's
         # grid by tariff so far (`grid_day`, GridDay.payload) and deye-reserve's sun forecast by day (`sun`).
         self.inverter: Callable[[str], Awaitable[Optional[dict]]] = _nothing
+        # Per source, this service's newest readings for the stand-in page (set by Service): `victron`, `deye_items`.
+        self.readings: Callable[[str], dict] = lambda source: {}
+        # The reserve's tariff hours' counter, handed back with a claim (set by Service): (source, {day, marks}).
+        self.grid_marks: Callable[[str, dict], None] = lambda source, marks: None
+
+    def _take_marks(self, source: str, answer: Optional[dict]) -> None:
+        marks = answer.get("grid_day") if answer else None
+        if not marks:
+            return
+        try:
+            self.grid_marks(source, marks)
+        except Exception as e:
+            logger.warning(f"[{source}] the reserve's grid marks not taken: {type(e).__name__}: {e}")
 
     def away(self, source: str, now: datetime) -> bool:
         """Whether the reserve may have taken this source over since its last push (or since the start)."""
@@ -80,13 +101,34 @@ class Edge:
         """The baseline the reserve went on with while this source was away; None when it did not take over
         (or cannot be reached)."""
         answer = await self._post(source, "claim", {})
+        self._take_marks(source, answer)
         baseline = answer.get("baseline") if answer else None
         if baseline:
             logger.warning(f"[{source}] back from the reserve, which queued {answer.get('queued') or 0} messages "
                            f"meanwhile; going on from its baseline")
         return baseline
 
-    async def push(self, config: SourceConfig, baseline: dict, now: datetime) -> None:
+    async def _extras(self, source: str) -> dict:
+        """What a push and a sign of life both carry: the power state and this service's newest readings."""
+        body: dict = {}
+        power = power_body(self.power(source))
+        if power is not None:
+            body["power"] = power
+        try:
+            inverter = await self.inverter(source)
+        except Exception as e:
+            logger.warning(f"[{source}] the inverter's day not pushed: {type(e).__name__}: {e}")
+            inverter = None
+        if inverter is not None:
+            body["inverter"] = inverter
+        try:
+            body.update({k: v for k, v in self.readings(source).items() if v is not None})
+        except Exception as e:
+            logger.warning(f"[{source}] readings not pushed: {type(e).__name__}: {e}")
+        return body
+
+    async def push(self, config: SourceConfig, baseline: dict, now: datetime,
+                   snapshot: Optional[dict] = None) -> None:
         body = {
             "baseline": baseline,
             "fingerprint": config.fingerprint,
@@ -95,40 +137,37 @@ class Edge:
             "chat_ids": list(config.chat_ids),
             "token": self._bots.get(config.bot, ""),
         }
-        power = power_body(self.power(config.name))
-        if power is not None:
-            body["power"] = power
+        if snapshot is not None:
+            body["snapshot"] = snapshot
         deye = self.deye(config.name)
         if deye is not None:
             body["deye"] = deye
-        try:
-            inverter = await self.inverter(config.name)
-        except Exception as e:
-            logger.warning(f"[{config.name}] the inverter's day not pushed: {type(e).__name__}: {e}")
-            inverter = None
-        if inverter is not None:
-            body["inverter"] = inverter
+        body.update(await self._extras(config.name))
         if await self._post(config.name, "home", body) is not None:
             self._pushed[config.name] = now
             self._heard[config.name] = now
 
-    async def alive(self, config: SourceConfig, now: datetime) -> None:
+    async def alive(self, config: SourceConfig, now: datetime, known: Optional[datetime] = None) -> Optional[dict]:
         """After a failed cycle: there is no news of DTEK to push, but this service is here and keeps the power, so
-        the reserve must not start sending those messages. At most once every ALIVE_EVERY."""
+        the reserve must not start sending those messages. At most once every ALIVE_EVERY. `known`: when the newest
+        DTEK data here was read; the answer then has the reserve's own read when that is newer (else None)."""
         last = self._heard.get(config.name)
         if last is not None and now - last < ALIVE_EVERY:
-            return
-        body: dict = {"alive": True}
-        power = power_body(self.power(config.name))
-        if power is not None:
-            body["power"] = power
-        if await self._post(config.name, "home", body) is not None:
-            self._heard[config.name] = now
+            return None
+        body: dict = {"alive": True, **await self._extras(config.name)}
+        if known is not None:
+            body["known"] = int(known.timestamp() * 1000)
+        answer = await self._post(config.name, "home", body)
+        if answer is None:
+            return None
+        self._heard[config.name] = now
+        return answer.get("read") or None
 
     async def claim_power(self, source: str) -> Optional[PowerState]:
         """The power state the reserve left, when it watched the power while this service was away; None when it
         did not (or cannot be reached). The reserve stops watching it either way."""
         answer = await self._post(source, "claim", {"power": True})
+        self._take_marks(source, answer)
         state = answer.get("power") if answer else None
         if not state:
             return None

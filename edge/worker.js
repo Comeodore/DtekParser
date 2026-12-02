@@ -241,7 +241,21 @@ function readsWanted(env, home, edge, now) {
   if (env.PAUSED === "1") return false;
   if (modeOf(env) === "test" || edge.since) return true;
   if (home?.at && now - home.at >= LEASE_MS) return true;
-  return pageWanted(edge, now);
+  // A page served here while the home service pushes (only the tunnel down): its pushed snapshot is the page's
+  // (pageBody), so the object need not read DTEK for it.
+  return pageWanted(edge, now) && !home?.body?.snapshot;
+}
+
+// Whether what the home service pushed of its own readings (`victron`, `deye_items`) is new enough for a page served
+// here, so the cron need not read VRM or Deye for it.
+function pushedFresh(home, key, now) {
+  const body = home?.body || {};
+  if (key === "victron") {
+    const at = body.victron?.grid_at || body.victron?.battery_at;
+    return Boolean(at && now - at < POWER_FRESH_MS);
+  }
+  const items = body.deye_items || [];
+  return items.length > 0 && items.every((item) => now - Number(item.collectionTime) * 1000 < POWER_FRESH_MS);
 }
 
 // Cookie jar is name -> raw value, newest last; Max-Age=0 or a past Expires removes the cookie.
@@ -730,7 +744,11 @@ export class Watcher extends DurableObject {
         }
         const key = mode === "live" ? "reserve" : "shadow";
         const state = got.get(key);
-        const shown = got.get(SHOWN[key]);
+        // A turn begins where the home service left the chats: they have seen its baseline's days (in its messages
+        // and its mini app), so only what differs from them is sent, not today's schedule once more on every
+        // takeover. Within a turn, what the reserve itself has shown.
+        const seen = !state && Array.isArray(push.baseline.days) ? push.baseline.days : null;
+        const shown = seen || got.get(SHOWN[key]);
         if (key === "reserve" && !edge.since) {
           // Before anything is queued: from now on a claim comes to this object, and waits for this turn.
           await setEdge(this.env, source, { since: state ? state.since : now }).run();
@@ -1058,8 +1076,12 @@ async function watchPower(env, now, homes, edges, kv) {
     wanted[source] = pageWanted(edges[source], now);
   }
   const writes = [];
-  const victron = watch.kem || wanted.kem ? await readVictron(env, kv, writes, now) : null;
-  const deye = watch.krem || wanted.kem || wanted.krem ? await readDeye(env, homes, kv, writes, now) : null;
+  // For a page alone, only what the home service has not just pushed itself.
+  const page = (source, key) => wanted[source] && !pushedFresh(homes[source], key, now);
+  const victron = watch.kem || page("kem", "victron") ? await readVictron(env, kv, writes, now) : null;
+  const deye = watch.krem || page("kem", "deye_items") || page("krem", "deye_items")
+    ? await readDeye(env, homes, kv, writes, now)
+    : null;
   for (const source of WATCHED) {
     const edge = edges[source] || {};
     if (!watch[source]) {
@@ -1134,45 +1156,81 @@ async function judgePower(env, source, home, edge, observed, now, writes) {
 
 // --- The mini apps ---
 
+// The Victron for a page: the grid from whichever of the reserve's VRM read (`own`, kv victron) and the home service's
+// Home Assistant (`pushed`, its last push or sign of life) has it newer, the battery likewise; null without either.
+export function newerVictron(own, pushed) {
+  if (!own && !pushed) return null;
+  const pick = (at) => ((pushed?.[at] || 0) > (own?.[at] || 0) ? pushed : own);
+  const grid = pick("grid_at");
+  const battery = pick("battery_at");
+  return {
+    grid: grid?.grid ?? null,
+    grid_since: grid?.grid_since ?? null,
+    grid_at: grid?.grid_at ?? null,
+    soc: battery?.soc ?? null,
+    battery_w: battery?.battery_w ?? null,
+    battery_at: battery?.battery_at ?? null,
+  };
+}
+
+// device/latest items, each inverter's newest by collectionTime, from the reserve's read and the home service's push.
+export function newerItems(...lists) {
+  const by = new Map();
+  for (const item of lists.flat()) {
+    const was = item?.deviceSn ? by.get(item.deviceSn) : undefined;
+    if (item?.deviceSn && (!was || Number(item.collectionTime) > Number(was.collectionTime))) by.set(item.deviceSn, item);
+  }
+  return [...by.values()];
+}
+
 // The mini app's data while the home service's own is down (GET /page/<source>, which the page asks once the home
-// server does not answer): dtek-brain's page from the object's last good read, with the Victron and the Deye
-// inverters where the source has them, and for the inverter diagram today's grid by tariff and the sun forecast
-// (noteGridDay), all from D1. A JSON string, or null before the first good read.
+// server does not answer): dtek-brain's page from the newer of the object's last good read and the home service's
+// last push (its snapshot), with the Victron and the Deye inverters where the source has them (each the newer of the
+// reserve's read and the home service's), and for the inverter diagram today's grid by tariff and the sun forecast
+// (noteGridDay), all from D1. A JSON string, or null before either has read DTEK.
 async function pageBody(env, source, now) {
   const [edgeRow, homeRow, kvRows] = await env.DB.batch([
     env.DB.prepare("SELECT read, power FROM edge WHERE source = ?").bind(source),
-    env.DB.prepare("SELECT body FROM home WHERE source = ?").bind(source),
+    env.DB.prepare("SELECT at, body FROM home WHERE source = ?").bind(source),
     env.DB.prepare("SELECT name, value FROM kv WHERE name IN ('victron', 'deye', 'grid_day')"),
   ]);
   const edge = edgeRow.results[0] || {};
   const read = json(edge.read);
-  if (!read) return null;
   const push = json(homeRow.results[0]?.body) || {};
+  const pushedAt = homeRow.results[0]?.at || 0;
+  const pushed = push.snapshot && pushedAt && (!read || pushedAt > read.read_at) ? push.snapshot : null;
+  if (!read && !pushed) return null;
   const kv = Object.fromEntries(kvRows.results.map((row) => [row.name, json(row.value)]));
   const { building } = address(env, source);
   let victron = null;
-  if (SOURCES[source].victron && kv.victron) {
-    const v = kv.victron;
+  const v = SOURCES[source].victron ? newerVictron(kv.victron, push.victron) : null;
+  if (v) {
     // Since when, from the reads themselves, else from the reserve's or the home service's state when it agrees.
     const agreeing = [json(edge.power), push.power].find((p) => p && p.on === v.grid);
-    victron = { grid: v.grid, grid_since: v.grid_since ?? agreeing?.since ?? null, grid_at: v.grid_at, soc: v.soc, battery_w: v.battery_w, battery_at: v.battery_at };
+    victron = { ...v, grid_since: v.grid_since ?? agreeing?.since ?? null };
   }
   const mine = new Set(deyeDevices(source));
-  const deye = mine.size && kv.deye && {
-    items: (kv.deye.items || []).filter((item) => mine.has(item.deviceSn)),
+  const items = newerItems(kv.deye?.items || [], push.deye_items || []).filter((item) => mine.has(item.deviceSn));
+  const deye = mine.size && items.length && {
+    items,
     batteries: SOURCES[source].deye || [],
     main: SOURCES[source].inverter || null,
     min_grid_voltage: DEYE_MIN_GRID_V,
   };
+  const dtek = pushed
+    ? { snapshot: pushed, read_at: pushedAt }
+    : {
+        building,
+        answer: { result: true, data: { [building]: read.house }, updateTimestamp: read.house_ts },
+        fact: read.fact,
+        names: read.names,
+        read_at: read.read_at,
+      };
   return env.BRAIN.page(
     JSON.stringify({
       source,
       now,
-      building,
-      answer: { result: true, data: { [building]: read.house }, updateTimestamp: read.house_ts },
-      fact: read.fact,
-      names: read.names,
-      read_at: read.read_at,
+      ...dtek,
       lang: push.lang || "uk",
       victron,
       deye: deye || null,
@@ -1229,17 +1287,38 @@ async function pageData(env, source) {
 
 // --- The home service's side (app/edge.py) ---
 
+// What a sign of life carries besides `alive`, each kept in place of the last push's: the power state the home service
+// holds, its newest readings for the stand-in page and the inverter's day (app/edge.py _extras).
+const ALIVE_KEYS = ["power", "victron", "deye_items", "inverter"];
+
 // POST /home/<source>: a push after a good cycle (the whole body kept), or a sign of life after a failed one
-// (`alive`: only when it was heard from, and the power state it holds).
+// (`alive`: only when it was heard from, and what it carries of ALIVE_KEYS). A sign of life with `known` (ms: when the
+// home service's newest DTEK data was read) is answered with the reserve's own last good read when that is newer
+// (`read`, as kept in edge), which the home service then shows: no request of its own for that.
 async function homePush(env, source, body, now) {
   if (body.alive) {
-    const power = body.power ? JSON.stringify(body.power) : null;
-    await env.DB.prepare(
-      "INSERT INTO home (source, alive_at, body) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET " +
-        "alive_at = excluded.alive_at, body = CASE WHEN ? IS NULL THEN home.body " +
-        "ELSE json_set(coalesce(home.body, '{}'), '$.power', json(?)) END",
-    ).bind(source, now, power ? JSON.stringify({ power: body.power }) : null, power, power).run();
-    return { ok: true };
+    const keys = ALIVE_KEYS.filter((key) => body[key] != null);
+    const kept = Object.fromEntries(keys.map((key) => [key, body[key]]));
+    const sets = keys.map((key) => `'$.${key}', json(?)`).join(", ");
+    const values = keys.map((key) => JSON.stringify(body[key]));
+    const writes = [
+      env.DB.prepare(
+        "INSERT INTO home (source, alive_at, body) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET " +
+          `alive_at = excluded.alive_at${keys.length ? `, body = json_set(coalesce(home.body, '{}'), ${sets})` : ""}`,
+      ).bind(source, now, keys.length ? JSON.stringify(kept) : null, ...values),
+    ];
+    if (typeof body.known !== "number") {
+      await env.DB.batch(writes);
+      return { ok: true };
+    }
+    const [, edgeRow, homeRow] = await env.DB.batch([
+      ...writes,
+      env.DB.prepare("SELECT read FROM edge WHERE source = ?").bind(source),
+      env.DB.prepare("SELECT at FROM home WHERE source = ?").bind(source),
+    ]);
+    const read = json(edgeRow.results[0]?.read);
+    const known = Math.max(body.known, homeRow.results[0]?.at || 0);
+    return read && read.read_at > known ? { ok: true, read } : { ok: true };
   }
   await env.DB.prepare(
     "INSERT INTO home (source, at, alive_at, body) VALUES (?, ?, ?, ?) ON CONFLICT (source) DO UPDATE SET " +
@@ -1248,11 +1327,25 @@ async function homePush(env, source, body, now) {
   return { ok: true };
 }
 
-// POST /claim/<source>. With {power: true}, at the home service's start: the power state left here when the power was
-// watched here meanwhile (not one only first seen here: its since is not known, and the home service's own is
-// better), and it is watched here no more. Else, before a cycle that follows a time away: the baseline the reserve
-// went on with, from the object only when it may have the turn.
+// The tariff hours' counter noted here for a source with an inverter diagram (kv grid_day), handed back with a claim;
+// null for the others.
+async function claimedMarks(env, source) {
+  if (!SOURCES[source].inverter) return null;
+  const row = await env.DB.prepare("SELECT value FROM kv WHERE name = 'grid_day'").first();
+  return json(row?.value)?.[source] || null;
+}
+
+// POST /claim/<source>. Every answer has `grid_day`, the tariff hours' counter noted here while the home service was
+// away (claimedMarks), for the hours it missed. With {power: true}, at the home service's start: the power state left
+// here when the power was watched here meanwhile (not one only first seen here: its since is not known, and the home
+// service's own is better), and it is watched here no more. Else, before a cycle that follows a time away: the
+// baseline the reserve went on with, from the object only when it may have the turn.
 async function claimSource(env, source, body, now) {
+  const grid_day = await claimedMarks(env, source);
+  return { ...(await claimTurn(env, source, body, now)), grid_day };
+}
+
+async function claimTurn(env, source, body, now) {
   const { home, edge } = await rowsFor(env, source);
   if (body.power) {
     const watched = edge.power_from ? json(edge.power) : null;

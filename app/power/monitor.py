@@ -112,6 +112,22 @@ class PowerMonitor:
             return None
         return EnergyReading(state.status is PowerStatus.ON, self.voltage, now)
 
+    def reserve_victron(self, now: datetime) -> Optional[dict]:
+        """The Victron as the reserve keeps it from VRM (kv `victron`: grid, grid_since, grid_at, soc, battery_w,
+        battery_at; times in ms), from Home Assistant now, pushed so the reserve's stand-in page shows the newest of
+        both. None while HA is away: what it last said may be old."""
+        if not self.connected:
+            return None
+        at = int(now.timestamp() * 1000)
+        actual = self.actual(now)
+        body: dict = {"grid": None, "grid_since": None, "grid_at": None}
+        if actual is not None:
+            body.update(grid=actual.on, grid_since=int(actual.since.timestamp() * 1000) if actual.since else None,
+                        grid_at=at)
+        if self.battery_soc is not None:
+            body.update(soc=self.battery_soc, battery_w=self.battery_w, battery_at=at)
+        return body
+
     def battery_payload(self) -> Optional[dict]:
         if self.battery_soc is None:
             return None

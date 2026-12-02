@@ -38,8 +38,10 @@ class GridDay:
         self._path = path
         self._day: Optional[date] = None
         self._marks: dict[int, float] = {}      # hour → the counter then, on self._day
+        self._restored = False
 
     def restore(self) -> None:
+        self._restored = True
         if self._path is None or not os.path.exists(self._path):
             return
         try:
@@ -85,6 +87,28 @@ class GridDay:
         if when != self._day:
             self._day, self._marks = when, {}
         self._marks.update(noted)
+
+    def fill(self, day: Optional[str], marks: Optional[dict]) -> list[int]:
+        """The reserve's marks, noted while this service was away (claimed back): the hours this service missed are
+        taken and saved, its own stay. A later day's replace these, an earlier day's are left out. Returns the
+        hours taken."""
+        try:
+            when = date.fromisoformat(day) if day else None
+            noted = {int(h): float(v) for h, v in (marks or {}).items()}
+        except (TypeError, ValueError, AttributeError):
+            return []
+        if not self._restored:
+            # Claimed at the start, before the monitor restores: the file's own marks first, or saving loses them.
+            self.restore()
+        if when is None or not noted or (self._day is not None and when < self._day):
+            return []
+        if when != self._day:
+            self._day, self._marks = when, {}
+        taken = sorted(h for h in noted if h not in self._marks)
+        if taken:
+            self._marks.update({h: noted[h] for h in taken})
+            self._save()
+        return taken
 
     def split(self, reading: InverterReading) -> Optional[tuple[float, float]]:
         """(night, day) kWh from the grid on the reading's day so far; None when that is not known."""

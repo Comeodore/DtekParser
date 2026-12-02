@@ -15,7 +15,7 @@ import logging
 import statistics
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Optional, Protocol
 
@@ -128,13 +128,25 @@ class DeyeCloud:
         main = readings.pop(sn, None)
         if main is None:
             raise DeyeError(f"device/latest returned nothing for {sn}")
-        return Fetch(main, readings)
+        items = {item["deviceSn"]: item for item in data.get("deviceDataList") or [] if item.get("deviceSn")}
+        return Fetch(main, readings, items, sn)
+
+
+def _collected(item: Optional[dict]) -> float:
+    """When Deye collected a device/latest item (s); 0 for none or a broken one."""
+    try:
+        return float((item or {}).get("collectionTime") or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 @dataclass(frozen=True)
 class Fetch:
     main: InverterReading
     others: dict[str, InverterReading]     # by device SN
+    # device/latest's items as Deye gave them, by device SN: pushed to the reserve, whose page parses them as here.
+    items: dict[str, dict] = field(default_factory=dict)
+    main_sn: Optional[str] = None
 
 
 class Reader(Protocol):
@@ -180,6 +192,10 @@ class InverterMonitor:
         self.cloud: Optional[DeyeCloud] = None     # set while run() polls
         self.latest: Optional[InverterReading] = None
         self.batteries: dict[str, InverterReading] = {}     # by DEYE_BATTERIES name
+        # The newest device/latest item of each inverter as Deye gave it, by SN, and the main one's SN: what the
+        # reserve's stand-in page draws from while it is newer than the reserve's own read (reserve_items).
+        self.items: dict[str, dict] = {}
+        self.main_sn: Optional[str] = None
         self.last_success: Optional[datetime] = None
         self.last_error = ""
         self.failures = 0
@@ -241,6 +257,10 @@ class InverterMonitor:
             other = fetch.others.get(sn)
             if other is not None and (name not in self.batteries or other.at >= self.batteries[name].at):
                 self.batteries[name] = other
+        for sn, item in fetch.items.items():
+            if _collected(item) >= _collected(self.items.get(sn)):
+                self.items[sn] = item
+        self.main_sn = fetch.main_sn or self.main_sn
         reading = fetch.main
         if self.latest is not None and reading.at > self.latest.at:
             gap = (reading.at - self.latest.at).total_seconds()
@@ -336,6 +356,17 @@ class InverterMonitor:
             "batteries": [list(pair) for pair in self.config.batteries],
             "min_grid_voltage": self.config.min_grid_voltage,
         }
+
+    def reserve_items(self, source: str) -> Optional[list[dict]]:
+        """The device/latest items the source's mini app draws from (the main inverter's for its source, DEYE_BATTERIES'
+        for theirs), pushed with the source so the reserve's stand-in page shows the newest of these and its own."""
+        serials = []
+        if source == self.source and self.main_sn:
+            serials.append(self.main_sn)
+        if source == self.config.batteries_source:
+            serials += [sn for _, sn in self.config.batteries]
+        items = [self.items[sn] for sn in serials if sn in self.items]
+        return items or None
 
     def batteries_payload(self, now: datetime) -> list[dict]:
         """DEYE_BATTERIES in their configured order, for the batteries row of their source's mini app."""
