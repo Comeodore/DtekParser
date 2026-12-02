@@ -32,8 +32,8 @@ NO_CACHE = {"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "n
 def schedule_payload(collector: SourceCollector, now: datetime, inverter: Optional[dict] = None,
                      batteries: Optional[list[dict]] = None, actual: Optional[Actual] = None) -> dict:
     cfg = collector.config
-    return page_payload(collector.latest, now, cfg.name, cfg.lang, collector.healthy(now), collector.last_success,
-                        inverter, batteries, actual)
+    snapshot, at, fresh = collector.shown(now)
+    return page_payload(snapshot, now, cfg.name, cfg.lang, fresh, at, inverter, batteries, actual)
 
 
 def problem_exposition(failing: list[tuple[str, str, str]]) -> str:

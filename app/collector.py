@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 # Three missed cycles: one slow or failed fetch is retried within seconds and is no reason for alarm.
 STALE_AFTER = timedelta(minutes=3)
+# The reserve reads every 5 minutes (a challenge puts a read off): as old as this, its read still counts as fresh,
+# as on its own stand-in page (app/brain.py PAGE_STALE).
+RESERVE_STALE_AFTER = timedelta(minutes=15)
 
 
 def error_kind(error: str) -> str:
@@ -76,6 +79,10 @@ class SourceCollector:
         # The latest failure was DTEK's site not answering: waited out, no alarm.
         self.site_down = False
         self._warned_time_types: set[str] = set()
+        # The reserve's own read of DTEK, newer than this service's (handed back with a sign of life while DTEK fails
+        # here): only shown, never detected from or counted as a success here; dropped at the next good cycle.
+        self.reserve_latest: Optional[Snapshot] = None
+        self.reserve_at: Optional[datetime] = None
 
     @property
     def name(self) -> str:
@@ -88,6 +95,33 @@ class SourceCollector:
     def alarming(self, now: Optional[datetime] = None) -> bool:
         """Stale data is worth an alarm unless DTEK's site not answering is why."""
         return not self.healthy(now) and not (self.failures and self.site_down)
+
+    def shown(self, now: Optional[datetime] = None) -> tuple[Optional[Snapshot], Optional[datetime], bool]:
+        """What the mini app and the power messages go by: the newest DTEK data at hand, its time, and whether it is
+        fresh. The reserve's read while it is newer than this service's last good cycle, else this service's own."""
+        now = now or self._clock()
+        if self.reserve_at is not None and (self.last_success is None or self.reserve_at > self.last_success):
+            return self.reserve_latest, self.reserve_at, now - self.reserve_at < RESERVE_STALE_AFTER
+        return self.latest, self.last_success, self.healthy(now)
+
+    def adopt(self, read: dict) -> None:
+        """The reserve's read (house, house_ts, fact, names, read_at in ms, as it keeps it), shown while it is the
+        newest. A read that is not newer, or does not parse, is left out."""
+        try:
+            at = datetime.fromtimestamp(read["read_at"] / 1000, KYIV_TZ)
+            if (self.last_success is not None and at <= self.last_success) or \
+                    (self.reserve_at is not None and at <= self.reserve_at):
+                return
+            answer = {"result": True, "data": {self.config.building: read["house"]},
+                      "updateTimestamp": read.get("house_ts")}
+            snapshot = build_snapshot(self.name, parse_house(answer, self.config.building), parse_fact(read["fact"]),
+                                      read.get("names") or {}, at)
+        except Exception as e:
+            logger.warning(f"[{self.name}] the reserve's read not taken: {type(e).__name__}: {e}")
+            return
+        if self.reserve_at is None:
+            logger.info(f"[{self.name}] DTEK fails here; showing the reserve's read of {at:%d.%m %H:%M}")
+        self.reserve_latest, self.reserve_at = snapshot, at
 
     async def restore(self) -> None:
         """Serve the last known snapshot until the first fetch succeeds."""
@@ -111,7 +145,10 @@ class SourceCollector:
         ok = await self._cycle(now)
         if not ok and self._edge is not None:
             # No news of DTEK to push, but the power is still watched here: the reserve must not take that over.
-            await self._edge.alive(self.config, now)
+            _, known, _ = self.shown(now)
+            read = await self._edge.alive(self.config, now, known)
+            if read:
+                self.adopt(read)
         return ok
 
     async def _cycle(self, now: datetime) -> bool:
@@ -155,6 +192,7 @@ class SourceCollector:
         self.failures, self.last_error, self.first_error, self.site_down = 0, "", "", False
         previous = self.latest
         self.latest, self.last_success = snapshot, now
+        self.reserve_latest = self.reserve_at = None
         if self._on_schedule and previous is not None and (
                 snapshot.schedule_updated != previous.schedule_updated
                 or any(isinstance(e, ScheduleEvent) for e in detection.events)):
@@ -166,7 +204,7 @@ class SourceCollector:
         if messages and self._on_messages:
             self._on_messages()
         if self._edge is not None:
-            await self._edge.push(self.config, detection.baseline.to_dict(), now)
+            await self._edge.push(self.config, detection.baseline.to_dict(), now, snapshot.to_dict())
         return True
 
     def _failed(self, stage: str, error: Exception) -> None:

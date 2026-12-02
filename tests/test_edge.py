@@ -31,16 +31,20 @@ class FakeEdge(Edge):
         self.up = True
         self.reserve = None     # the baseline the reserve went on with, handed over once
         self.power_left = {}    # per source, the power state the reserve left, handed over once
+        self.grid_day = {}      # per source, the tariff hours' counter noted there, with every claim
+        self.read = None        # the reserve's own read, with every sign of life
 
     async def _post(self, source, action, body):
         self.calls.append((action, source, copy.deepcopy(body)))
         if not self.up:
             return None
         if action == "claim" and body.get("power"):
-            return {"power": self.power_left.pop(source, None)}
+            return {"power": self.power_left.pop(source, None), "grid_day": self.grid_day.get(source)}
         if action == "claim":
             baseline, self.reserve = self.reserve, None
-            return {"baseline": baseline}
+            return {"baseline": baseline, "grid_day": self.grid_day.get(source)}
+        if body.get("alive") and self.read is not None:
+            return {"ok": True, "read": self.read}
         return {"ok": True}
 
     def actions(self):
@@ -122,7 +126,9 @@ async def test_pushes_carry_the_power_state_the_reserve_goes_on_from(pipeline):
     site.fail = True
     clock["now"] += timedelta(minutes=2)
     await collector.cycle()
-    assert edge.calls[-1][2] == {"alive": True, "power": {"on": False, "since": ms(kyiv(2026, 10, 1, 17, 5))}}
+    # With when its newest DTEK data was read, for the reserve to answer with a newer read of its own.
+    assert edge.calls[-1][2] == {"alive": True, "power": {"on": False, "since": ms(kyiv(2026, 10, 1, 17, 5))},
+                                 "known": ms(kyiv(2026, 10, 1, 18))}
 
 
 async def test_a_start_takes_back_the_power_the_reserve_watched():
@@ -493,3 +499,133 @@ def test_the_service_pushes_the_power_it_messages():
     # An inverter whose grid this service does not message: neither does the reserve.
     quiet = Service(load_settings({**env, "DEYE_NOTIFY_GRID": "false"}), store=MemoryStore(), gateway=object())
     assert quiet.power_slots() == [("kem", 1)] and quiet.edge.power("krem") is None
+
+
+# ---- the newest data both ways ----
+
+async def test_pushes_carry_the_newest_data_for_the_stand_in_page(pipeline):
+    collector, site, _, clock, edge = pipeline
+    readings = {"victron": {"grid": True, "grid_at": 1}, "deye_items": [{"deviceSn": "L", "collectionTime": 5}]}
+    edge.readings = lambda source: readings if source == "kem" else {}
+    await collector.cycle()
+    push = edge.calls[-1][2]
+    assert push["snapshot"] == collector.latest.to_dict()
+    assert (push["victron"], push["deye_items"]) == (readings["victron"], readings["deye_items"])
+    # A sign of life carries the readings too, so the stand-in page has them while DTEK fails here.
+    site.fail = True
+    clock["now"] += timedelta(minutes=2)
+    await collector.cycle()
+    alive = edge.calls[-1][2]
+    assert alive["alive"] and alive["victron"] == readings["victron"] and "snapshot" not in alive
+
+    def broken(source):
+        raise RuntimeError("no")
+    # Readings that fail do not hold the push up.
+    edge.readings = broken
+    site.fail = False
+    clock["now"] += timedelta(minutes=1)
+    await collector.cycle()
+    assert edge.calls[-1][0] == "home" and "victron" not in edge.calls[-1][2] and "snapshot" in edge.calls[-1][2]
+
+
+def reserve_kept(site, fact_, at):
+    """A good read as the reserve keeps it in D1 (`edge.read`)."""
+    return {"house": copy.deepcopy(site.answer["data"]["43"]), "house_ts": site.answer["updateTimestamp"],
+            "fact": fact_, "names": {"GPV4.1": "Черга 4.1"}, "read_at": ms(at)}
+
+
+async def test_the_reserves_newer_read_is_shown_while_dtek_fails_here(pipeline):
+    collector, site, store, clock, edge = pipeline
+    await collector.cycle()                                             # 18:00, its own read
+    site.fail = True
+    clock["now"] = kyiv(2026, 10, 1, 18, 10)
+    newer = fact("01.10.2026 18:05", {DAY_OCT1: {"GPV4.1": hours()}, DAY_OCT2: {"GPV4.1": hours(8, 9)}})
+    edge.read = reserve_kept(site, newer, kyiv(2026, 10, 1, 18, 8))
+    await collector.cycle()
+    snapshot, at, fresh = collector.shown()
+    assert at == kyiv(2026, 10, 1, 18, 8) and fresh
+    assert [d.date for d in snapshot.days] == [date(2026, 10, 1), date(2026, 10, 2)]
+    # Only shown: no success here, nothing detected or sent from it, the alarm stands.
+    assert collector.last_success == kyiv(2026, 10, 1, 18) and not collector.healthy() and texts(store) == []
+    # The next sign of life says it has 18:08 now; the same read again changes nothing.
+    clock["now"] = kyiv(2026, 10, 1, 18, 12)
+    await collector.cycle()
+    assert edge.calls[-1][2]["known"] == ms(kyiv(2026, 10, 1, 18, 8)) and collector.shown()[1] == kyiv(2026, 10, 1, 18, 8)
+    # Fresh for 15 minutes, as on the reserve's own page.
+    assert collector.shown(kyiv(2026, 10, 1, 18, 22))[2] and not collector.shown(kyiv(2026, 10, 1, 18, 24))[2]
+    # A good cycle here is the newest again; an older read of the reserve's, or one that does not parse, is left out.
+    site.fail = False
+    clock["now"] = kyiv(2026, 10, 1, 18, 30)
+    await collector.cycle()
+    assert collector.shown()[1] == kyiv(2026, 10, 1, 18, 30) and collector.reserve_latest is None
+    collector.adopt(reserve_kept(site, newer, kyiv(2026, 10, 1, 18, 20)))
+    collector.adopt({"read_at": ms(kyiv(2026, 10, 1, 18, 40)), "house": None})
+    assert collector.reserve_latest is None
+
+
+async def test_the_mini_app_and_the_power_messages_go_by_the_shown_data(monkeypatch):
+    from app.api import create_app
+    from app.service import Service
+    from fastapi.testclient import TestClient
+    service = Service(load_settings(BASE_ENV), store=MemoryStore(), gateway=object())
+    kem = service.collectors["kem"]
+    site = FakeSite()
+    newer = fact("01.10.2026 18:05", {DAY_OCT1: {"GPV4.1": hours()}, DAY_OCT2: {"GPV4.1": hours(8, 9)}})
+    kem.adopt(reserve_kept(site, newer, kyiv(2026, 10, 1, 18, 8)))
+    assert service.power._snapshot() is kem.reserve_latest
+    monkeypatch.setattr("app.api.now_kyiv", lambda: kyiv(2026, 10, 1, 18, 10))
+    page = TestClient(create_app(service)).get("/api/v1/schedule?source=kem").json()
+    assert page["updated_at"].startswith("2026-10-01T18:08") and [d["date"] for d in page["days"]][-1] == "2026-10-02"
+
+
+async def test_a_claim_hands_back_the_reserves_grid_marks(pipeline):
+    collector, _, _, _, edge = pipeline
+    taken = []
+    edge.grid_marks = lambda source, marks: taken.append((source, marks))
+    marks = {"day": "2026-10-01", "marks": {"7": 1.4}}
+    edge.grid_day = {"kem": marks}
+    await collector.cycle()                                             # claims at the start
+    assert taken == [("kem", marks)]
+    await edge.claim_power("kem")
+    assert taken[-1] == ("kem", marks) and len(taken) == 2
+    edge.grid_day = {}
+    await edge.claim("kem")
+    assert len(taken) == 2                                              # none handed back
+
+    def broken(source, marks):
+        raise RuntimeError("no")
+    edge.grid_marks, edge.grid_day = broken, {"kem": marks}
+    assert await edge.claim("kem") is None                              # the claim goes on without them
+
+
+def test_the_service_takes_the_marks_and_gives_its_readings(tmp_path):
+    from app.service import Service
+    from tests.test_inverter import BATTERIES_ENV, DEYE_ENV
+    env = {**BASE_ENV, **DEYE_ENV, **BATTERIES_ENV, "EDGE_URL": "https://edge.test", "EDGE_KEY": "k",
+           "STATE_DIR": str(tmp_path)}
+    service = Service(load_settings(env), store=MemoryStore(), gateway=object())
+    service.edge.grid_marks("krem", {"day": "2026-12-02", "marks": {"7": 1.4}})
+    assert service.inverter.grid_day.payload()["marks"] == {"7": 1.4}
+    service.edge.grid_marks("kem", {"day": "2026-12-02", "marks": {"23": 9.0}})    # not the inverter's source
+    assert service.inverter.grid_day.payload()["marks"] == {"7": 1.4}
+    service.inverter.items = {"2407244424": {"deviceSn": "2407244424", "collectionTime": 1}}
+    assert service.edge.readings("kem") == {"deye_items": [{"deviceSn": "2407244424", "collectionTime": 1}]}
+    service.power.connected = True
+    service.power.battery_soc = 50.0
+    assert service.edge.readings("kem")["victron"]["soc"] == 50.0
+    assert service.edge.readings("krem") == {}
+
+
+def test_reserve_page_shows_the_home_services_push_when_it_is_newer():
+    from app.dtek.protocol import build_snapshot, parse_fact, parse_house
+    site = FakeSite()
+    site.fact = fact("01.10.2026 19:20", {DAY_OCT1: {"GPV4.1": hours(19, 20)}, DAY_OCT2: {"GPV4.1": hours(8)}})
+    pushed_at = kyiv(2026, 10, 1, 19, 28)
+    snapshot = build_snapshot("kem", parse_house(site.answer, "43"), parse_fact(site.fact), {"GPV4.1": "Черга 4.1"},
+                              pushed_at)
+    now = kyiv(2026, 10, 1, 19, 30)
+    page = brain.page({"source": "kem", "now": ms(now), "snapshot": snapshot.to_dict(), "read_at": ms(pushed_at),
+                       "lang": "en"})
+    assert page["reserve"] is True and page["healthy"] is True and page["updated_at"].startswith("2026-10-01T19:28")
+    assert [d["date"] for d in page["days"]] == ["2026-10-01", "2026-10-02"]
+    assert page["scheduled_status"]["state"] == "off"

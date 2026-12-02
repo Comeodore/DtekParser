@@ -230,3 +230,20 @@ async def test_without_an_input_entity_the_voltage_alone_decides(settings):
     await mon._handle({"id": 1, "type": "event", "event": {"c": {
         config.voltage_entity: {"+": {"s": "0.0", "lc": went_off.timestamp()}}}}})
     assert store.data.power == PowerState(PowerStatus.OFF, went_off)
+
+
+async def test_the_reserve_gets_the_victron_from_ha_while_it_is_connected(monitor):
+    mon, store, _ = monitor
+    now = kyiv(2026, 10, 1, 19, 30)
+    store.data.power = PowerState(PowerStatus.OFF, kyiv(2026, 10, 1, 19, 2))
+    await mon.restore()
+    soc, power = mon._config.battery_entity, mon._config.battery_power_entity
+    await mon._handle({"id": 1, "type": "event", "event": {"a": {
+        soc: {"s": "71.5", "lc": 1.0}, power: {"s": "-420", "lc": 1.0},
+    }}})
+    # As the reserve keeps VRM's: times in ms, the grid with since when, the battery.
+    assert mon.reserve_victron(now) is None                      # HA away: what it said may be old
+    mon.connected = True
+    at = int(now.timestamp() * 1000)
+    assert mon.reserve_victron(now) == {"grid": False, "grid_since": int(kyiv(2026, 10, 1, 19, 2).timestamp() * 1000),
+                                        "grid_at": at, "soc": 71.5, "battery_w": -420.0, "battery_at": at}
