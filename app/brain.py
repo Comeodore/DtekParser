@@ -160,7 +160,7 @@ def inverter_now(deye: Optional[dict], now: datetime, home: Optional[dict] = Non
     """The inverter diagram's data (krem), as InverterMonitor.payload at home, from `deye`'s `main` serial. `home`:
     what the home service last pushed for it (`grid_day`, `sun`: deye-reserve's forecast by day); `grid_day`: the
     tariff hours' counter the worker noted itself. Today's grid is split by tariff and the day's forecast shown
-    as at home while those are known; until when the battery lasts needs deye-reserve itself and is left out."""
+    as at home while those are known."""
     reading = deye_readings(deye).get((deye or {}).get("main"))
     if reading is None:
         return None
@@ -170,7 +170,7 @@ def inverter_now(deye: Optional[dict], now: datetime, home: Optional[dict] = Non
     # The forecast of the reading's day, as its panels' output beside it: a reading still of yesterday (none read
     # since the home service went away, Deye failing) is not set against today's sun.
     forecast = (home.get("sun") or {}).get(reading.at.astimezone(KYIV_TZ).date().isoformat())
-    body.update(grid_night_kwh=night, grid_day_kwh=day, pv_forecast_kwh=forecast, battery_until=None)
+    body.update(grid_night_kwh=night, grid_day_kwh=day, pv_forecast_kwh=forecast)
     return body
 
 

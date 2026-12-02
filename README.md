@@ -107,11 +107,9 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   chat (`DEYE_RESERVE_CHAT_ID`, through the krem bot) a day's table went out
   whenever it changed, with the reason under it; that is off since 25.10
   (`DEYE_RESERVE_TABLE_MESSAGES=true` brings it back). The chat still gets
-  an alarm when a write fails. During an outage the
-  inverter reading is looked at every 3 min, and every krem chat is warned
-  once when at the present load the battery will not last until the grid
-  is due back (it runs down to the 10% shutdown); from then until the grid
-  is back the krem mini app shows everyone until when it lasts. With
+  an alarm when a write fails. The battery alert in outages ("Батареї може
+  не вистачити до ввімкнення світла" to every krem chat, and until when it
+  lasts in the mini app) was removed on 02.12.2026 at the owner's request. With
   `DEYE_RESERVE_WRITE=true` each replan writes a changed table straight
   away (`/order/sys/tou/update` with 120 s for the inverter to answer;
   order status 666 means it is written, `/config/tou` is not read back),

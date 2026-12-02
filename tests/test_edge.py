@@ -352,7 +352,7 @@ def test_reserve_page_draws_the_krem_inverter():
     inverter = page["inverter"]
     # As the home service's diagram, from the same reading.
     assert inverter == dict(parse_device_latest(deye["items"][0], 100).to_dict(now, 15 * 60),
-                            grid_night_kwh=None, grid_day_kwh=None, pv_forecast_kwh=None, battery_until=None)
+                            grid_night_kwh=None, grid_day_kwh=None, pv_forecast_kwh=None)
     assert inverter["time"] == "17:22" and inverter["stale"] is False and inverter["grid_present"] is True
     assert page["batteries"] == [] and page["power"] is None
     # An old reading is drawn greyed out; an inverter Deye has no data for is not drawn.
@@ -371,7 +371,7 @@ def test_reserve_page_splits_the_grid_and_shows_the_forecast_the_home_service_pu
     inverter = reserve_page(site, now, deye=deye, inverter=pushed, grid_day=own)["inverter"]
     # As at home: the night is the 07:00 counter and what came after 23:00, the day the rest.
     assert (inverter["grid_today_kwh"], inverter["grid_night_kwh"], inverter["grid_day_kwh"]) == (8.0, 2.5, 5.5)
-    assert inverter["pv_forecast_kwh"] == 6.4 and inverter["battery_until"] is None
+    assert inverter["pv_forecast_kwh"] == 6.4
     # The home service's mark wins over one noted here; one of another day is left out.
     both = reserve_page(site, now, deye=deye, inverter=pushed, grid_day={"day": "2026-10-16", "marks": {"7": 1.0, "23": 7.6}})
     assert both["inverter"]["grid_night_kwh"] == 2.5

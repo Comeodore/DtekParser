@@ -55,11 +55,7 @@ def decisions(rows: list[dict]) -> list[str]:
         if row["kind"] == "charge":
             continue        # grid-charge samples: the rate, in /health and state.json
         if row["kind"] == "alert":
-            out.append(f"{_hm(_t(row['at']))} BATTERY ALERT soc {row.get('soc')} at {row.get('load_w')} W, "
-                       f"empty ~{_t(row['empty']):%H:%M}, grid due {_t(row['back']):%H:%M}" if row.get("back") else
-                       f"{_hm(_t(row['at']))} BATTERY ALERT soc {row.get('soc')} at {row.get('load_w')} W, "
-                       f"empty ~{_t(row['empty']):%H:%M}, outage not in the schedule")
-            continue
+            continue        # the battery alert, removed on 02.12.2026: its rows age out with the journal
         key = (row.get("table"), row.get("tables"), row.get("fallback"), row.get("outages"),
                tuple(row.get("outcome") or ()))
         key = repr(key)
