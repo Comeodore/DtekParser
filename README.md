@@ -151,7 +151,15 @@ site. Data comes from the same sources the page itself uses:
   `fact` when DTEK publishes one.
 
 The address form is never filled in. A house fed by two lines (`krem`, вул.
-Прикладна 10) gets both lines.
+Прикладна 10) gets both lines, unless `<SOURCE>_GROUPS` picks some: since
+11.12.2026 DTEK gives krem GPV2.2 and GPV4.1, and the inverter loses the grid
+by GPV4.1 alone, so `KREM_GROUPS=GPV4.1` shows the chats and the mini app
+that line only (and so does the reserve on Cloudflare, which gets the choice
+with each push). The lines not shown are still watched: each change of any
+line's schedule for today or tomorrow, and of the groups DTEK gives the house,
+goes to the log ("hidden line …") and to `data/lines-<source>.jsonl`, which a
+deploy keeps (`app/dtek/lines.py`). Should DTEK give the house none of the
+chosen groups, all its lines are shown again, with a warning in the log.
 
 Cookies of the last successful load are kept in `data/state-<source>.json`
 and seed every new browser context, so resets and restarts keep the

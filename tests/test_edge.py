@@ -91,6 +91,7 @@ async def test_every_good_cycle_pushes_the_baseline_bot_and_chats(pipeline):
     assert push["baseline"] == store.data.sources["kem"].baseline
     assert (push["token"], push["chat_ids"], push["lang"], push["notify_outages"]) == ("1:a", ["111", "222"], "en", True)
     assert push["fingerprint"] == collector.config.fingerprint
+    assert push["groups"] == []
     # No power state held for the source, none pushed.
     assert "power" not in push
 
@@ -629,3 +630,16 @@ def test_reserve_page_shows_the_home_services_push_when_it_is_newer():
     assert page["reserve"] is True and page["healthy"] is True and page["updated_at"].startswith("2026-10-01T19:28")
     assert [d["date"] for d in page["days"]] == ["2026-10-01", "2026-10-02"]
     assert page["scheduled_status"]["state"] == "off"
+
+
+def test_the_reserve_shows_the_lines_the_home_service_shows():
+    from tests.conftest import fixture
+    from tests.test_collector import fact
+    answer = fixture("krem_gethomenum.json")
+    data = fact("01.10.2026 06:36", {DAY_OCT1: {"GPV3.1": hours(14), "GPV2.2": hours(18)}})
+    request = {"source": "krem", "now": int(kyiv(2026, 10, 1, 12).timestamp() * 1000), "building": "10",
+               "answer": answer, "fact": data, "names": {"GPV3.1": "Черга 3.1", "GPV2.2": "Черга 2.2"},
+               "baseline": None, "fingerprint": "f", "lang": "uk", "notify_outages": False}
+    lines = lambda reply: [line["group"] for line in reply["baseline"]["days"][0]["lines"]]
+    assert lines(brain.process(request)) == ["GPV3.1", "GPV2.2"]
+    assert lines(brain.process(dict(request, groups=["GPV2.2"]))) == ["GPV2.2"]

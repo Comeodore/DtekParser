@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 from app.dtek.models import (
     HOURS_IN_DAY,
@@ -180,8 +180,10 @@ def build_snapshot(
     fact: Fact,
     names: Mapping[str, str],
     fetched_at: datetime,
+    shown: Iterable[str] = (),
 ) -> Snapshot:
-    groups = _schedule_groups(house.groups, fact, names)
+    """The house's schedule; with `shown` (the source's <SOURCE>_GROUPS), only those of its lines."""
+    groups = _schedule_groups(chosen_groups(house.groups, shown), fact, names)
     days: list[DaySchedule] = []
     if house.availability is Availability.OK:
         for day in sorted(fact.days):
@@ -203,6 +205,13 @@ def build_snapshot(
         schedule_updated=fact.update,
         availability=house.availability,
     )
+
+
+def chosen_groups(groups: tuple[str, ...], shown: Iterable[str]) -> tuple[str, ...]:
+    """The house's groups that are among `shown`, in DTEK's order. All of them when nothing is chosen, or when DTEK
+    gives the house none of the chosen ones: a line DTEK moved the house to is shown rather than none."""
+    wanted = set(shown)
+    return tuple(g for g in groups if g in wanted) or groups
 
 
 _reported_reductions: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()

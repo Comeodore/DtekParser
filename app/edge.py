@@ -134,6 +134,7 @@ class Edge:
             "fingerprint": config.fingerprint,
             "lang": config.lang,
             "notify_outages": config.notify_outages,
+            "groups": list(config.groups),
             "chat_ids": list(config.chat_ids),
             "token": self._bots.get(config.bot, ""),
         }

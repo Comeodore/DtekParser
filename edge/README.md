@@ -25,7 +25,7 @@ the home service has gone quiet.
 
 - **The home service pushes.** After each good cycle (a successful DTEK read, about once a
   minute) a source of dtek-service sends the worker its detector baseline and the source's bot
-  token, chats, language, `notify_outages`, the power state it holds for the source (`power`: on,
+  token, chats, language, `notify_outages`, the lines it shows (`groups`, empty for all), the power state it holds for the source (`power`: on,
   since when) and, for kem, its Deye token (`deye`) (`POST /home/<source>`, app/edge.py). Since
   02.12.2026 a push also carries the service's newest data for the stand-in page: the snapshot of
   that cycle (`snapshot`), kem's Victron from Home Assistant (`victron`, as `kv.victron` keeps VRM's)

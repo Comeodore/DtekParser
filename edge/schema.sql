@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS home (
   at INTEGER,                   -- ms, the last push after a good cycle: the turn for DTEK's news follows it
   alive_at INTEGER,             -- ms, the last push of any kind (or claim of the power): the power's turn follows it
   body TEXT                     -- JSON, the last push after a good cycle: baseline, fingerprint, lang, notify_outages,
-                                -- chat_ids, token (the source's bot), deye (kem: the home service's Deye token),
+                                -- groups (the lines shown, [] for all), chat_ids, token (the source's bot), deye (kem: the home service's Deye token),
                                 -- power ({on, since} as held at home, also updated by a sign of life)
 );
 

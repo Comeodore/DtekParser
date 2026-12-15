@@ -97,6 +97,7 @@ def _snapshot(request: dict, fetched_at: datetime) -> Snapshot:
         parse_fact(request["fact"]),
         request.get("names") or {},
         fetched_at,
+        request.get("groups") or (),
     )
 
 
@@ -232,7 +233,7 @@ def power(request: dict) -> dict:
 
 def process(request: dict) -> dict:
     """request: source, now (ms), building, answer (getHomeNum), fact, names, and from the home service's last
-    push: baseline, fingerprint, lang, notify_outages. With `shown`, the days the chats were last shown (as the
+    push: baseline, fingerprint, lang, notify_outages, groups (the lines shown; all when empty). With `shown`, the days the chats were last shown (as the
     reply's `shown` of the call before; [] for none), the schedules are sent as well, and the reply has the
     next `shown`."""
     now = _at(request["now"])

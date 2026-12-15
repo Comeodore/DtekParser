@@ -18,6 +18,16 @@ def test_settings(settings):
     assert (krem.settlement, krem.schedule_id, krem.notify_outages) == ("с. Приклад", 2, False)
     assert settings.power.source == "kem"
     assert kem.fingerprint != krem.fingerprint
+    assert krem.groups == ()
+
+
+def test_lines_shown_by_group():
+    krem = load_settings({**BASE_ENV, "KREM_GROUPS": " GPV4.1 , "}).source("krem")
+    assert krem.groups == ("GPV4.1",)
+    # Showing other lines starts the detector afresh instead of reporting a change; no choice keeps the old identity.
+    plain = load_settings(dict(BASE_ENV)).source("krem")
+    assert krem.fingerprint != plain.fingerprint
+    assert plain.fingerprint == load_settings({**BASE_ENV, "KREM_GROUPS": ""}).source("krem").fingerprint
 
 
 @pytest.mark.parametrize("change, message", [

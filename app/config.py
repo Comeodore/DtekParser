@@ -35,12 +35,18 @@ class SourceConfig:
     bot: str
     chat_ids: tuple[str, ...]
     notify_outages: bool    # send DTEK's "no power at your address" notices
+    # The house's lines to show, by DTEK group (<SOURCE>_GROUPS=GPV4.1); empty: every line DTEK gives the house.
+    # The others are still watched, in the log and data/lines-<source>.jsonl (app/dtek/lines.py).
+    groups: tuple[str, ...] = ()
 
     @property
     def fingerprint(self) -> str:
-        """Identity of the watched address; a change resets the detector baseline."""
-        raw = "|".join((self.url, self.settlement or "", self.street, self.building))
-        return hashlib.sha256(raw.encode()).hexdigest()[:16]
+        """Identity of the watched address and the lines shown; a change resets the detector baseline, so
+        showing other lines is not reported as a schedule change."""
+        parts = [self.url, self.settlement or "", self.street, self.building]
+        if self.groups:
+            parts.append(",".join(self.groups))
+        return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -184,6 +190,7 @@ def _source(env: Mapping[str, str], name: str, index: int) -> SourceConfig:
         bot=_require(env, p + "BOT"),
         chat_ids=_chat_ids(env, p + "CHAT_IDS"),
         notify_outages=_bool(env, p + "NOTIFY_OUTAGES", True),
+        groups=_chat_ids(env, p + "GROUPS"),
     )
 
 

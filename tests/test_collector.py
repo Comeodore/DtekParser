@@ -29,12 +29,13 @@ class FakeSite:
     def __init__(self):
         self.answer = fixture("kem_gethomenum.json")
         self.fact = fact("01.10.2026 06:50", {DAY_OCT1: {"GPV4.1": hours()}})
+        self.names = {"GPV4.1": "Черга 4.1"}
         self.fail = False
 
     async def fetch(self):
         if self.fail:
             raise FetchError("TimeoutError: page did not load")
-        return RawData(copy.deepcopy(self.answer), copy.deepcopy(self.fact), {"GPV4.1": "Черга 4.1"}, ["yes", "no"])
+        return RawData(copy.deepcopy(self.answer), copy.deepcopy(self.fact), dict(self.names), ["yes", "no"])
 
 
 @pytest.fixture
@@ -189,3 +190,59 @@ async def test_other_failures_alarm_after_3_minutes_as_before(pipeline):
     clock["now"] = kyiv(2026, 10, 1, 18, 3)
     assert not await collector.cycle()
     assert collector.alarming()
+
+
+async def test_krem_shows_the_chosen_line_and_journals_the_other(tmp_path, caplog):
+    from app.config import load_settings
+    from tests.conftest import BASE_ENV
+    settings = load_settings({**BASE_ENV, "KREM_GROUPS": "GPV2.2"})
+    store, site, clock = MemoryStore(), FakeSite(), {"now": kyiv(2026, 10, 1, 12)}
+    site.answer = fixture("krem_gethomenum.json")
+    site.names = {"GPV3.1": "Черга 3.1", "GPV2.2": "Черга 2.2"}
+    site.fact = fact("01.10.2026 06:36", {DAY_OCT1: {"GPV3.1": hours(), "GPV2.2": hours()}})
+    path = tmp_path / "lines-krem.jsonl"
+
+    def collector():
+        return SourceCollector(settings.source("krem"), site, store, Router(settings), clock=lambda: clock["now"],
+                               lines_path=str(path))
+    krem = collector()
+    caplog.set_level("INFO", logger="app.dtek.lines")
+    await krem.cycle()
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert rows[0] == {"at": "2026-10-01T12:00:00+03:00", "groups": ["GPV3.1", "GPV2.2"], "shown": ["GPV2.2"]}
+    assert [(r["group"], r["shown"]) for r in rows[1:]] == [("GPV3.1", False), ("GPV2.2", True)]
+
+    # The hidden line changes: no message, but the log and the file have it.
+    site.fact = fact("01.10.2026 12:10", {DAY_OCT1: {"GPV3.1": hours(14, 15), "GPV2.2": hours()}})
+    clock["now"] = kyiv(2026, 10, 1, 12, 11)
+    await krem.cycle()
+    assert store.queued() == []
+    assert "hidden line Черга 3.1 (GPV3.1), 01.10: 14:00–16:00" in caplog.text
+    last = json.loads(path.read_text().splitlines()[-1])
+    assert (last["group"], last["shown"], last["slots"][14]) == ("GPV3.1", False, "power_off")
+
+    # The shown line changes: a message with that line alone.
+    site.fact = fact("01.10.2026 12:20", {DAY_OCT1: {"GPV3.1": hours(14, 15), "GPV2.2": hours(18)}})
+    clock["now"] = kyiv(2026, 10, 1, 12, 21)
+    await krem.cycle()
+    sent = [m.text for m in store.queued() if m.chat_id == "222"]
+    assert len(sent) == 1 and "18:00 – 19:00" in sent[0] and "Лінія" not in sent[0] and "14:00" not in sent[0]
+
+    # A restart goes on from the file: the same schedules are not kept twice.
+    before = path.read_text()
+    restarted = collector()
+    clock["now"] = kyiv(2026, 10, 1, 12, 30)
+    await restarted.cycle()
+    assert path.read_text() == before
+
+
+async def test_krem_without_a_choice_keeps_no_journal(settings, tmp_path):
+    store, site = MemoryStore(), FakeSite()
+    site.answer = fixture("krem_gethomenum.json")
+    site.names = {"GPV3.1": "Черга 3.1", "GPV2.2": "Черга 2.2"}
+    site.fact = fact("01.10.2026 06:36", {DAY_OCT1: {"GPV3.1": hours(), "GPV2.2": hours()}})
+    krem = SourceCollector(settings.source("krem"), site, store, Router(settings), clock=lambda: kyiv(2026, 10, 1, 12),
+                           lines_path=str(tmp_path / "lines-krem.jsonl"))
+    await krem.cycle()
+    assert [line.group for line in krem.latest.days[0].lines] == ["GPV3.1", "GPV2.2"]
+    assert not (tmp_path / "lines-krem.jsonl").exists()

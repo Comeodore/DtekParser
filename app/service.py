@@ -74,7 +74,7 @@ class Service:
             self.collectors[cfg.name] = SourceCollector(
                 cfg, site, self.store, self.router, settings.fetch_interval, on_messages=self.outbox.wake,
                 on_schedule=(lambda stamp: self.reserve.fire("schedule", stamp)) if cfg.name == reserve_source else None,
-                edge=self.edge,
+                edge=self.edge, lines_path=os.path.join(settings.state_dir, f"lines-{cfg.name}.jsonl"),
             )
 
         self.power: Optional[PowerMonitor] = None

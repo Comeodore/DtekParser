@@ -103,3 +103,21 @@ def test_day_key_must_be_kyiv_midnight():
 
 def test_unknown_time_types():
     assert unknown_time_types(["yes", "no", "maybe", "later"]) == ["later"]
+
+
+def test_only_the_chosen_line_is_shown():
+    house = parse_house(fixture("krem_gethomenum.json"), "10")
+    fact = parse_fact(fixture("krem_fact_20261001_0636.json"))
+    names = {"GPV3.1": "Черга 3.1", "GPV2.2": "Черга 2.2"}
+    snap = build_snapshot("krem", house, fact, names, kyiv(2026, 10, 1, 13), ("GPV2.2",))
+    assert [line.group for line in snap.day(date(2026, 10, 1)).lines] == ["GPV2.2"]
+    # What DTEK gives the house stays whole.
+    assert snap.groups == ("GPV3.1", "GPV2.2")
+
+
+def test_a_chosen_line_dtek_no_longer_gives_shows_them_all():
+    house = parse_house(fixture("krem_gethomenum.json"), "10")
+    fact = parse_fact(fixture("krem_fact_20261001_0636.json"))
+    names = {"GPV3.1": "Черга 3.1", "GPV2.2": "Черга 2.2"}
+    snap = build_snapshot("krem", house, fact, names, kyiv(2026, 10, 1, 13), ("GPV4.1",))
+    assert [line.group for line in snap.day(date(2026, 10, 1)).lines] == ["GPV3.1", "GPV2.2"]

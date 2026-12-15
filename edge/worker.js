@@ -773,6 +773,7 @@ export class Watcher extends DurableObject {
               fingerprint: push.fingerprint,
               lang: push.lang,
               notify_outages: push.notify_outages,
+              groups: push.groups || [],
               shown: shown || [],
             }),
           ),
@@ -1139,7 +1140,7 @@ async function judgePower(env, source, home, edge, observed, now, writes) {
         ? { baseline: push.baseline, read_at: home.at }
         : {};
   const reply = JSON.parse(
-    await env.BRAIN.power(JSON.stringify({ source, now, lang: push.lang || "uk", building, ...context, state, observed })),
+    await env.BRAIN.power(JSON.stringify({ source, now, lang: push.lang || "uk", building, groups: push.groups || [], ...context, state, observed })),
   );
   const test = modeOf(env) === "test";
   const chats = test ? (env.TEST_CHAT_ID ? [env.TEST_CHAT_ID] : []) : push.chat_ids || [];
@@ -1231,6 +1232,7 @@ async function pageBody(env, source, now) {
       source,
       now,
       ...dtek,
+      groups: push.groups || [],
       lang: push.lang || "uk",
       victron,
       deye: deye || null,

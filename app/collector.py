@@ -10,6 +10,7 @@ from typing import Callable, Optional, Protocol
 from app.config import SourceConfig
 from app.dtek.client import FetchError, RawData, SiteDown
 from app.dtek.legacy import legacy_row
+from app.dtek.lines import LineJournal
 from app.dtek.models import Snapshot
 from app.dtek.protocol import ProtocolError, build_snapshot, parse_fact, parse_house, unknown_time_types
 from app.edge import Edge
@@ -59,8 +60,11 @@ class SourceCollector:
         on_messages: Optional[Callable[[], None]] = None,
         on_schedule: Optional[Callable[[str], None]] = None,
         edge: Optional[Edge] = None,
+        lines_path: Optional[str] = None,
     ):
         self.config = config
+        # With only some of the house's lines shown (<SOURCE>_GROUPS), every line is still watched here.
+        self._lines = LineJournal(config.name, lines_path) if lines_path and config.groups else None
         self._edge = edge
         self._site = site
         self._store = store
@@ -115,7 +119,7 @@ class SourceCollector:
             answer = {"result": True, "data": {self.config.building: read["house"]},
                       "updateTimestamp": read.get("house_ts")}
             snapshot = build_snapshot(self.name, parse_house(answer, self.config.building), parse_fact(read["fact"]),
-                                      read.get("names") or {}, at)
+                                      read.get("names") or {}, at, self.config.groups)
         except Exception as e:
             logger.warning(f"[{self.name}] the reserve's read not taken: {type(e).__name__}: {e}")
             return
@@ -158,9 +162,8 @@ class SourceCollector:
             self._failed("fetch", e)
             return False
         try:
-            snapshot = build_snapshot(
-                self.name, parse_house(raw.answer, self.config.building), parse_fact(raw.fact), raw.names, now
-            )
+            house, fact = parse_house(raw.answer, self.config.building), parse_fact(raw.fact)
+            snapshot = build_snapshot(self.name, house, fact, raw.names, now, self.config.groups)
         except ProtocolError as e:
             self._failed("protocol", e)
             return False
@@ -201,6 +204,11 @@ class SourceCollector:
             logger.info(f"[{self.name}] baseline initialised, no notifications for the current state")
         for event in detection.events:
             logger.info(f"[{self.name}] event: {event}")
+        if self._lines is not None:
+            try:
+                self._lines.observe(house, fact, raw.names, self.config.groups, now)
+            except Exception as e:
+                logger.warning(f"[{self.name}] lines not journaled: {type(e).__name__}: {e}")
         if messages and self._on_messages:
             self._on_messages()
         if self._edge is not None:
