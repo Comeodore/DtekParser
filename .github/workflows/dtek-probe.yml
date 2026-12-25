@@ -1,0 +1,26 @@
+# A trial for one day (25-26.12.2026): does DTEK let a browser on a GitHub runner in, now that it refuses the reserve's
+# Worker? Four runs an hour, each one page load and one question a site, about streets that are nobody's home. The
+# outcome is in each run's annotations; a refusal is no failure, so nobody gets mail about it.
+name: dtek-probe
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/dtek-probe.yml, tools/dtek_probe.py]
+permissions:
+  contents: read
+concurrency:
+  group: dtek-probe
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q playwright==1.49.1 && playwright install --with-deps chromium
+      - run: python -m tools.dtek_probe
