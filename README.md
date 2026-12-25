@@ -146,7 +146,7 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   `renderDays`): the power now, what the schedule brings next and in
   how long (DTEK's notice instead when the power is off outside the schedule
   or there is no schedule), the batteries, and each day as two twelve-hour
-  rows (one once the morning is over): power as capsules with their length
+  rows, what is past dimmed: power as capsules with their length
   inside and their hours right under them, outages as a plain line. It is
   worked out in the page, in Kyiv time, from the same `/api/v1/schedule`.
   Each refresh updates the page in place, and only a change of meaning moves:

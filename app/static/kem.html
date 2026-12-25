@@ -549,7 +549,7 @@
             return Object.fromEntries(SLIDING.map(property => [property, style[property]]));
         };
         const CLOSED = Object.fromEntries(SLIDING.map(property => [property, property === 'opacity' ? 0 : '0px']));
-        const slide = (node, open, { closed = CLOSED, gone = () => node.classList.add('hidden') } = {}) => {
+        const slide = (node, open, closed = CLOSED) => {
             const hidden = node.classList.contains('hidden');
             if (open === !(hidden || node.classList.contains('closing'))) return;
             const from = hidden ? closed : measure(node);
@@ -562,14 +562,14 @@
                 done() {
                     node.style.overflow = '';
                     node.classList.remove('closing');
-                    if (!open) gone();
+                    if (!open) node.classList.add('hidden');
                 }
             });
         };
 
         // A card among the others: the gap that parts it from the next one closes with it.
         const slideCard = (card, open) =>
-            slide(card, open, { closed: { ...CLOSED, marginBottom: `-${getComputedStyle(card.parentNode).rowGap}` } });
+            slide(card, open, { ...CLOSED, marginBottom: `-${getComputedStyle(card.parentNode).rowGap}` });
 
         // What was `was` high and holds more or fewer lines now: from there to its new height, so that what is below
         // slides here too.
@@ -876,13 +876,14 @@
 
         const JUMP = 1 / 6;     // five minutes: the mark glides over a few, and jumps after a longer absence
 
-        // The row at this minute of the day (null: not today). `alone`: the morning's row is gone.
-        const placeRow = (row, all, now, alone) => {
+        // The row at this minute of the day (null: not today). After noon the evening's row has all the hours.
+        const placeRow = (row, all, now) => {
             const toggle = (node, shown) => node.classList.toggle('hidden', !shown);
             // The first capsule that is not over: what the reader is after.
             const next = now === null ? -1 : all.findIndex((power, i) => power && (i + 1) * 30 > now);
+            const afternoon = now !== null && now >= DAY / 2;
             row.capsules.forEach(({ a, b, speaks, length, label }) => {
-                const shown = (alone || speaks) && (now === null || b * 30 > now);
+                const shown = (afternoon ? row.first > 0 : speaks) && (now === null || b * 30 > now);
                 toggle(label, shown);
                 // The present stretch keeps its hours; its length would read as what is left, which the first card says.
                 toggle(length, shown && (now === null || a * 30 > now));
@@ -907,9 +908,9 @@
             row.at = at;
         };
 
-        // A day's card: its date, each line's two rows, midnight to noon and noon to midnight (the morning's goes
-        // once it is over), and how much power there is.
-        const drawDay = (day, lines, minute, suspended) => {
+        // A day's card: its date, each line's two rows, midnight to noon and noon to midnight, and how much power
+        // there is.
+        const drawDay = (day, lines, suspended) => {
             const node = el('div', 'day'), head = el('div', 'day-head'), rows = [];
             const date = new Date(`${day.date}T12:00:00Z`).toLocaleDateString(t('locale'),
                 { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -918,7 +919,7 @@
             if (!lines.length) node.append(el('div', 'day-note', t('notPublished')));
             lines.forEach((all, i) => {
                 if (lines.length > 1) node.append(el('div', 'day-line', `${t('line')} ${i + 1} · ${day.lines[i].name}`));
-                (minute >= DAY / 2 ? [24] : [0, 24]).forEach(first => {
+                [0, 24].forEach(first => {
                     const row = { ...drawRow(all, first), line: i };
                     rows.push(row);
                     node.append(row.node);
@@ -950,9 +951,8 @@
             const minute = day.is_today ? now.minute : null;
             const lines = day.is_today || published(day) ? day.lines.map(line => halves(line.slots)) : [];
             const key = JSON.stringify([state.lang, day.date, day.is_today, suspended, lines.length && day.lines.map(line => line.name)]);
-            const morning = lines.length && !(minute >= DAY / 2);
             let was = 0;
-            if (view.key !== key || (morning && !view.rows.some(row => row.first === 0))) {
+            if (view.key !== key) {
                 // Another day, or this one published: the card stays, its content fades over.
                 const old = view.node && ghost(view.node);
                 if (old) {
@@ -960,23 +960,13 @@
                     stop(view.node);
                     stop(view.node, 'height');
                 }
-                const fresh = drawDay(day, lines, minute, suspended);
+                const fresh = drawDay(day, lines, suspended);
                 view.card.replaceChildren(fresh.node);
                 Object.assign(view, fresh, { key });
                 if (old) crossFade(view.node, old);
-            } else {
-                if (!morning) {
-                    // Noon: the morning closes, together with the space that parted it from the evening.
-                    view.rows.filter(row => row.first === 0).forEach(({ node }) => {
-                        const gap = parseFloat(getComputedStyle(node.nextElementSibling).marginTop);
-                        slide(node, false, { closed: { ...CLOSED, marginBottom: `${-gap}px` }, gone: () => node.remove() });
-                    });
-                    view.rows = view.rows.filter(row => row.first !== 0);
-                }
-                view.rows.forEach(row => updateRow(row, lines[row.line]));
-            }
+            } else view.rows.forEach(row => updateRow(row, lines[row.line]));
             view.rows.forEach(row => {
-                placeRow(row, lines[row.line], minute, !morning);
+                placeRow(row, lines[row.line], minute);
                 if (row.was) settle(row.node, row.was);
                 row.was = 0;
             });
