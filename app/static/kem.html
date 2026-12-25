@@ -866,7 +866,7 @@
                 else if (centre > 24 - half) label.classList.add('at-end');
                 else label.style.left = percent(centre);
                 hoursRow.append(label);
-                capsules.push({ a, b, end: first + to, speaks, seg, length, label });
+                capsules.push({ a, b, speaks, seg, length, label });
             });
             const past = el('div', 'ribbon-past'), mark = el('div', 'ribbon-now');
             bar.append(past, mark);
@@ -1022,8 +1022,8 @@
         const visibleCards = () => [...document.querySelectorAll('.card')].filter(card => card.offsetParent);
 
         // The first data. The cards rise one after the other; the first one, when it already stands there with
-        // "Loading...", takes its colour and grows to its height instead. The power still to come is drawn in
-        // reading order, then its numbers, then the present minute. Under 900 ms in all.
+        // "Loading...", takes its colour and grows to its height instead. A card comes whole: parts of the chart
+        // that arrived on their own, some with their numbers and some before them, looked like a stutter.
         const open = (before, cards) => {
             const now = $('now'), standing = !cards.includes(now);
             if (standing) {
@@ -1035,18 +1035,6 @@
             }
             cards.forEach((card, i) => play(card, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
                 BASE, { delay: (standing ? i + 1 : i) * 45 }));
-
-            const rows = state.days.flatMap(view => view.rows);
-            const capsules = rows.flatMap(row => row.capsules.filter(c => row.at === null || c.end > row.first + row.at));
-            const step = Math.min(40, 200 / capsules.length);
-            capsules.forEach(({ seg, length, label }, i) => {
-                const delay = 90 + i * step;
-                // The capsule's own box, uncovered from its left end: scaling would squash the round ends.
-                play(seg, [{ clipPath: 'inset(0 calc(100% - 25px) 0 1px round 12px)', opacity: 0 }, { opacity: 1, offset: 0.2 },
-                    { clipPath: 'inset(0 1px 0 1px round 12px)', opacity: 1 }], 450, { delay });
-                [length, label].forEach(text => play(text, APPEAR, FAST, { delay: delay + 300 }));
-            });
-            rows.forEach(({ mark }) => play(mark, APPEAR, FAST, { delay: 90 + capsules.length * step + 450 }));
         };
 
         // The page's one big moment: the first card turns green or red, its words follow, one tap of the phone. The way
@@ -1240,7 +1228,7 @@
                 state.tg.ready();
                 state.tg.expand();
                 state.tg.setHeaderColor?.('secondary_bg_color');
-                state.tg.setBackgroundColor?.('secondary_bg_color');
+                state.tg.setBackgroundColor?.('bg_color');    // as the body's: another one flashes at the opening
             }
             document.addEventListener('visibilitychange', () => document.hidden ? leave() : comeBack());
             $('nowUpdated').addEventListener('click', askByHand);
