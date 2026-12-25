@@ -548,8 +548,9 @@
         // While the home server does not answer (the tunnel or the server down), the same data from the reserve on
         // Cloudflare (edge/worker.js), which also serves this page then. Only the page itself goes through the
         // reserve's Worker; asking the home server goes straight through the tunnel and costs the reserve nothing.
-        // Not on the LAN, where the reserve does not take the page's requests.
-        const RESERVE_API = location.hostname === 'dtek-krem-schedule.comeodore.services'
+        // On its public addresses (schedule.…/krem and dtek-krem-schedule.…), not on the LAN, where the reserve does not
+        // take the page's requests.
+        const RESERVE_API = location.hostname.endsWith('schedule.comeodore.services')
             ? 'https://dtek-edge.maksymchuk-vladimir.workers.dev/page/krem' : null;
         // What Cloudflare answers for a tunnel or origin that is down (as ORIGIN_DOWN in edge/worker.js).
         const HOME_DOWN = [502, 503, 504, 520, 521, 522, 523, 524, 530];

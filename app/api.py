@@ -74,16 +74,6 @@ def create_app(service: Service) -> FastAPI:
         server = request.scope.get("server") or (None, None)
         return by_port.get(server[1]) or next(iter(service.collectors.values()))
 
-    @app.get("/", response_class=HTMLResponse)
-    async def webapp(request: Request):
-        """The mini app of the port's source, app/static/<source>.html. A source without one gets 404: another's
-        page asks for its own source, so it would show the wrong address."""
-        name = resolve(request, None).config.name
-        page = STATIC_DIR / f"{name}.html"
-        if not page.is_file():
-            raise HTTPException(404, f"no mini app for source {name!r}")
-        return HTMLResponse(page.read_text(encoding="utf-8"), headers={**NO_CACHE, "X-App-Version": APP_VERSION})
-
     @app.get("/api")
     async def info():
         return {"service": "DTEK service", "version": APP_VERSION}
@@ -233,5 +223,17 @@ def create_app(service: Service) -> FastAPI:
             return {"status": "error", "detail": str(e)}
         logger.info(f"WoL packet sent to {mac} (requested by {client}, {via})")
         return {"status": "ok"}
+
+    # The last of the routes: a source's name would hide any other path of one word.
+    @app.get("/", response_class=HTMLResponse)
+    @app.get("/{source}", response_class=HTMLResponse)
+    async def webapp(request: Request, source: Optional[str] = None):
+        """A source's mini app, app/static/<source>.html: by its name on any port, at / the port's. A source without
+        one gets 404: another's page asks for its own source, so it would show the wrong address."""
+        name = resolve(request, source).config.name
+        page = STATIC_DIR / f"{name}.html"
+        if not page.is_file():
+            raise HTTPException(404, f"no mini app for source {name!r}")
+        return HTMLResponse(page.read_text(encoding="utf-8"), headers={**NO_CACHE, "X-App-Version": APP_VERSION})
 
     return app

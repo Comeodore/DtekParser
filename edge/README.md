@@ -89,8 +89,9 @@ the home service has gone quiet.
   what the chats were shown (`shown`) is the reserve's own. Added on 04.11.2026, after kem's
   emergency without schedules turned into an outage by the schedule at 11:09 and the kem chats, with
   the lab off, had no way to see the day.
-- **The mini app, stood in for (05.11.2026).** The Worker routes `dtek-schedule.comeodore.services/` (kem)
-  and `dtek-krem-schedule.comeodore.services/` (krem) cover the page alone, `/` with no query (Telegram
+- **The mini app, stood in for (05.11.2026).** The Worker routes `schedule.comeodore.services/kem` and `/krem`
+  (since 25.12.2026), `dtek-schedule.comeodore.services/` (kem) and `dtek-krem-schedule.comeodore.services/`
+  (krem) cover the page alone, with no query (Telegram
   opens it so, its own data going after `#`); since 05.11.2026 ~04:41 Kyiv, before that `/*`. So the
   page's requests for data, every 10 s while it is open, go straight to the home service through the
   tunnel and cost the reserve nothing; only opening the page is a request here, which goes on to the
@@ -98,7 +99,7 @@ the home service has gone quiet.
   within 8 s), `/` is the same page from here (app/static/kem.html or krem.html, uploaded with the worker as
   Text modules), and the page, finding the home server down the same way (or no answer in 8 s), asks
   `GET https://dtek-edge.maksymchuk-vladimir.workers.dev/page/<source>` for its data (CORS for that
-  source's host only; `RESERVE_API` in the page). That data is built from D1 alone: dtek-brain's `page`
+  source's hosts only; `RESERVE_API` in the page). That data is built from D1 alone: dtek-brain's `page`
   from the newer of the object's last good read (`edge.read`: the house, `read_at`, the house's part of
   the fact) and the home service's last push (`snapshot`, since 02.12.2026: before, a page served just
   after the lab went down showed the read of the reserve's last turn, often days old), with
