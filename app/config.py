@@ -56,7 +56,6 @@ class PowerConfig:
     voltage_entity: str
     battery_entity: str
     battery_power_entity: str   # positive while charging; for the mini app's batteries row
-    load_entity: str            # what the whole home takes, from the grid or the battery; for the same row
     source: str             # whose schedule and chats the power messages use
     min_voltage: float
     # The inverter's AC input as Venus reports it; a 0 V reading only counts as an outage once it says
@@ -237,7 +236,6 @@ def load_settings(env: Optional[Mapping[str, str]] = None) -> Settings:
             voltage_entity=_get(env, "HA_VOLTAGE_ENTITY", "sensor.victron_vebus_activein_l1_voltage_228"),
             battery_entity=_get(env, "HA_BATTERY_ENTITY", "sensor.victron_battery_soc"),
             battery_power_entity=_get(env, "HA_BATTERY_POWER_ENTITY", "sensor.victron_system_battery_power"),
-            load_entity=_get(env, "HA_LOAD_ENTITY", "sensor.victron_system_consumption_l1"),
             source=power_source,
             min_voltage=float(_get(env, "POWER_MIN_VOLTAGE", "50")),
             input_source_entity=_input_source_entity(env),
