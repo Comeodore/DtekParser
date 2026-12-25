@@ -355,7 +355,6 @@
                 stale: 'Data may be outdated, last successful update',
                 reserve: 'The home server is down, so the service runs from the cloud and data may come with a delay.',
                 loadError: '⚠️ Load error',
-                kilowatt: 'kW',
                 watt: 'W',
                 volt: 'V',
                 pack: { home: 'Home', elevator: 'Elevator', water: 'Water' },
@@ -407,7 +406,6 @@
                 stale: 'Дані можуть бути застарілими, останнє оновлення',
                 reserve: 'Домашній сервер не працює, сервіс працює через хмару, тому дані можуть надходити із затримкою.',
                 loadError: '⚠️ Помилка',
-                kilowatt: 'кВт',
                 watt: 'Вт',
                 volt: 'В',
                 pack: { home: 'Дім', elevator: 'Ліфт', water: 'Вода' },
@@ -809,12 +807,9 @@
 
             put(soc, row.soc == null ? '–' : `${Math.round(row.soc)}%`);
             soc.classList.toggle('low', row.soc != null && row.soc <= 20);
+            // To the watt, as the inverters have it. An en dash for the minus: the typeface has no minus sign.
             const exact = Math.round(row.battery_w || 0), w = Math.abs(exact) < IDLE_W ? 0 : exact;
-            // Home to the watt, as the Victron has it; the building's to 0.1 kW. An en dash for the minus: the typeface
-            // has no minus sign.
-            const home = row.name === 'home', shown = home ? exact : w;
-            const amount = home ? `${Math.abs(exact)}\u00a0${t('watt')}` : `${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`;
-            put(flow, `${shown > 0 ? '+' : shown < 0 ? '–' : ''}${amount}`);
+            put(flow, `${exact > 0 ? '+' : exact < 0 ? '–' : ''}${Math.abs(exact)}\u00a0${t('watt')}`);
             // The colour belongs to the number: both change at once, and only the opacity softens it.
             const cls = w > 0 ? 'pack-flow in' : w < 0 ? 'pack-flow out' : 'pack-flow';
             if (flow.className !== cls) {
