@@ -16,7 +16,6 @@
             --text-primary: var(--tg-theme-text-color, #fff);
             --text-secondary: var(--tg-theme-hint-color, #98989f);
             --accent: var(--tg-theme-button-color, #0a84ff);
-            --accent-text: var(--tg-theme-button-text-color, #fff);
             --divider: rgba(84, 84, 88, 0.35);
             --status-on: #30d158;
             --status-off: #ff453a;
@@ -144,8 +143,6 @@
             padding-bottom: var(--spacing-md);
             border-bottom: 1px solid var(--divider);
         }
-
-        .status-row.hidden { display: none; }
 
         .info-list {
             display: flex;
@@ -342,7 +339,6 @@
             border-radius: 12px;
             padding: 7px 8px;
             text-align: center;
-            box-sizing: border-box;
             min-width: 80px;
         }
         .hub-row .hub-node { width: 80px; flex: none; }
@@ -358,7 +354,6 @@
             border-radius: 50%;
             border: 2px solid var(--divider);
             background: var(--hub-node-bg);
-            box-sizing: border-box;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -457,7 +452,7 @@
 </head>
 <body>
     <div class="container">
-        <div class="card" id="statusCard">
+        <div class="card">
             <div class="status-row" id="statusRow">
                 <div class="status-badge" id="statusBadge">
                     <span class="status-indicator"></span>
@@ -477,7 +472,7 @@
                     <span class="info-label" data-i18n="restoration"></span>
                     <span class="info-value" id="restorationTime">-</span>
                 </div>
-                <div class="info-row" id="updatedRow">
+                <div class="info-row">
                     <span class="info-label" data-i18n="lastUpdated"></span>
                     <span class="info-value" id="updatedTime">-</span>
                 </div>

@@ -133,13 +133,12 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
 - **Real power first, DTEK second (kem).** The kem mini app's headline is
   the power really there: the Home Assistant sensor (kept through a
   websocket drop of up to 2 min), else the building's Deye inverters when
-  they all agree. In the same cell, after since when, comes what DTEK
-  expects: its notice while in force, else the schedule, with a tag next to
-  the headline when the two differ (back early, not off yet, running late,
-  unscheduled). `power` in `/api/v1/schedule`
-  carries it (`app/power/verdict.py`); without a live sensor it is null and
-  the page shows DTEK's badge alone, as before. krem keeps its badge: its
-  diagram already shows the grid.
+  they all agree. Beside it stands a tag when DTEK expects something else
+  (back early, not off yet, running late, unscheduled), under it since when,
+  and then what comes next by DTEK's schedule or notice. `power` in
+  `/api/v1/schedule` carries it (`app/power/verdict.py`); without a live
+  sensor it is null and the headline is DTEK's word alone. krem shows DTEK's
+  status in a badge: its diagram already shows the grid.
 - **kem's look** (`app/static/kem.html`: `renderNow`, `renderPacks`,
   `renderDays`): the power now, what the schedule brings next and in
   how long (DTEK's notice instead when the power is off outside the schedule
