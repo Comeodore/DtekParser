@@ -131,7 +131,14 @@ class PowerMonitor:
     def battery_payload(self) -> Optional[dict]:
         if self.battery_soc is None:
             return None
-        return {"name": "home", "soc": self.battery_soc, "battery_w": self.battery_w, "stale": not self.connected}
+        return {"name": "home", "soc": self.battery_soc, "battery_w": self.battery_w, "grid_v": self.grid_voltage(),
+                "stale": not self.connected}
+
+    def grid_voltage(self) -> Optional[float]:
+        """The AC input's voltage while the inverter sees the grid; None in an outage and while HA is away."""
+        if not self.connected or self.voltage is None or self.voltage < self._config.min_voltage:
+            return None
+        return self.voltage
 
     async def restore(self) -> None:
         async with self._store.transaction() as tx:

@@ -723,6 +723,7 @@
                 inverter: 'Last data update',
                 watt: 'W',
                 kilowatt: 'kW',
+                volt: 'V',
                 home: 'Home',
                 elevator: 'Elevator',
                 water: 'Water',
@@ -797,6 +798,7 @@
                 inverter: 'Останнє оновлення інформації',
                 watt: 'Вт',
                 kilowatt: 'кВт',
+                volt: 'В',
                 home: 'Дім',
                 elevator: 'Ліфт',
                 water: 'Вода',
@@ -1111,8 +1113,10 @@
                 const w = row.battery_w || 0;
                 const flow = Math.abs(w) < IDLE_W ? ''
                     : `${w > 0 ? '+' : '−'}${(Math.abs(w) / 1000).toFixed(1)} ${t('kilowatt')}`;
+                // The grid's voltage at the home inverter, only while it sees the grid.
+                const label = row.grid_v == null ? t(row.name) : `${t(row.name)} · ${Math.round(row.grid_v)}\u00a0${t('volt')}`;
                 const column = el('div', row.stale ? 'battery stale' : 'battery');
-                column.append(value, el('div', `battery-flow ${w > 0 ? 'on' : 'off'}`, flow), el('div', 'inverter-label', t(row.name)));
+                column.append(value, el('div', `battery-flow ${w > 0 ? 'on' : 'off'}`, flow), el('div', 'inverter-label', label));
                 return column;
             }));
         };

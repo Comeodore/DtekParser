@@ -96,11 +96,27 @@ async def test_home_battery_follows_ha(monitor):
         soc: {"s": "86.0", "lc": 1.0}, power: {"s": "1026.0", "lc": 1.0},
     }}})
     mon.connected = True
-    assert mon.battery_payload() == {"name": "home", "soc": 86.0, "battery_w": 1026.0, "stale": False}
+    assert mon.battery_payload() == {"name": "home", "soc": 86.0, "battery_w": 1026.0, "grid_v": None, "stale": False}
     await mon._handle({"id": 1, "type": "event", "event": {"c": {power: {"+": {"s": "-2767.0"}}}}})
     mon.connected = False
     assert mon.battery_payload()["battery_w"] == -2767.0 and mon.battery_payload()["stale"]
     assert store.queued() == []
+
+
+async def test_home_battery_carries_the_grid_voltage_while_there_is_a_grid(powered):
+    mon, store, _ = powered
+    mon.battery_soc, mon.connected = 86.0, True
+    await send(mon, v="224.9", src="GRID")
+    assert mon.battery_payload()["grid_v"] == 224.9
+    await send(mon, v="0.0", src="NOT_CONNECTED")
+    assert mon.battery_payload()["grid_v"] is None
+    await send(mon, v="228.1", src="GRID")
+    assert mon.battery_payload()["grid_v"] == 228.1
+    await send(mon, v="unavailable")
+    assert mon.battery_payload()["grid_v"] is None
+    await send(mon, v="228.1")
+    mon._disconnected()                                     # what HA said last may be old
+    assert mon.battery_payload()["grid_v"] is None
 
 
 async def test_empty_database_is_initialised_silently(monitor):
