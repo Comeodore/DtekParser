@@ -95,8 +95,8 @@ the home service has gone quiet.
   page's requests for data, every 10 s while it is open, go straight to the home service through the
   tunnel and cost the reserve nothing; only opening the page is a request here, which goes on to the
   home service as before. When that does not answer (530 no tunnel, 502–504 or 520–524, or nothing
-  within 8 s), `/` is the same page from here (app/static/index.html, uploaded with the worker as a Text
-  module), and the page, finding the home server down the same way (or no answer in 8 s), asks
+  within 8 s), `/` is the same page from here (app/static/kem.html or krem.html, uploaded with the worker as
+  Text modules), and the page, finding the home server down the same way (or no answer in 8 s), asks
   `GET https://dtek-edge.maksymchuk-vladimir.workers.dev/page/<source>` for its data (CORS for that
   source's host only; `RESERVE_API` in the page). That data is built from D1 alone: dtek-brain's `page`
   from the newer of the object's last good read (`edge.read`: the house, `read_at`, the house's part of

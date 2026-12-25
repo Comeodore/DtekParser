@@ -75,9 +75,14 @@ def create_app(service: Service) -> FastAPI:
         return by_port.get(server[1]) or next(iter(service.collectors.values()))
 
     @app.get("/", response_class=HTMLResponse)
-    async def webapp():
-        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        return HTMLResponse(html, headers={**NO_CACHE, "X-App-Version": APP_VERSION})
+    async def webapp(request: Request):
+        """The mini app of the port's source, app/static/<source>.html. A source without one gets 404: another's
+        page asks for its own source, so it would show the wrong address."""
+        name = resolve(request, None).config.name
+        page = STATIC_DIR / f"{name}.html"
+        if not page.is_file():
+            raise HTTPException(404, f"no mini app for source {name!r}")
+        return HTMLResponse(page.read_text(encoding="utf-8"), headers={**NO_CACHE, "X-App-Version": APP_VERSION})
 
     @app.get("/api")
     async def info():

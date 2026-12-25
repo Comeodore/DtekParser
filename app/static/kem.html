@@ -15,42 +15,21 @@
             --card-bg: var(--tg-theme-secondary-bg-color, #2c2c2e);
             --text-primary: var(--tg-theme-text-color, #fff);
             --text-secondary: var(--tg-theme-hint-color, #98989f);
-            --accent: var(--tg-theme-button-color, #0a84ff);
-            --accent-text: var(--tg-theme-button-text-color, #fff);
             --divider: rgba(84, 84, 88, 0.35);
             --status-on: #30d158;
-            --status-off: #ff453a;
-            --power-on: #5ab56a;
-            --power-off: #d06058;
-            /* Coloured text and chips; Telegram's light theme overrides some (html.light below). */
-            --badge-on: var(--status-on);
             --power-title-on: var(--status-on);
-            --text-on: var(--power-on);
-            --text-off: var(--status-off);
-            --stat-off: var(--power-off);
-            --text-sun: #ffd60a;
-            --text-night: #9a98ff;
             --text-warn: #ff9f0a;
-            --hub-node-bg: rgba(127, 127, 127, 0.14);
             --hairline: rgba(127, 127, 127, 0.18);
             --off-soft: #ff6961;
             --ribbon-on: #34c759;
             --ribbon-off: rgba(255, 105, 97, 0.6);
-            --radius-lg: 14px;
-            --radius-md: 10px;
-            --radius-sm: 6px;
-            --spacing-xs: 4px;
             --spacing-sm: 8px;
             --spacing-md: 12px;
             --spacing-lg: 16px;
-            --transition: 0.2s ease;
         }
 
-        /* Bright yellow vanishes on Telegram's light greys; a deeper gold keeps it yellow but visible. */
         html.light {
-            --text-sun: #c99700;
-            --text-night: #5856d6;
-            /* The headline's green is large text on a green tint: the bright one washes out on white. */
+            /* The bright green washes out as text on white. */
             --power-title-on: #248a3d;
             --off-soft: #d0342c;
             --ribbon-off: rgba(208, 52, 44, 0.45);
@@ -64,7 +43,7 @@
         }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, sans-serif;
+            font-family: 'Kem Zen Hei', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
             background: var(--app-bg);
             color: var(--text-primary);
             min-height: 100vh;
@@ -87,7 +66,7 @@
 
         .card {
             background: var(--card-bg);
-            border-radius: var(--radius-lg);
+            border-radius: 18px;
             padding: var(--spacing-lg);
             animation: fadeIn 0.3s ease;
         }
@@ -99,210 +78,12 @@
 
         .card.no-anim { animation: none; }
 
-        /* Schedule updates: a new day fades in where it stands, changed hours flash; nothing moves. */
+        /* Schedule updates: a new day fades in where it stands, changed stretches flash; nothing moves. */
         .card.fade-in { animation: fadeOnly 0.4s ease; }
         @keyframes fadeOnly { from { opacity: 0; } to { opacity: 1; } }
-        .hour.changed { animation: cellFlash 1.6s ease-out; }
         @keyframes cellFlash {
             from { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.95); }
             to { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0); }
-        }
-
-        .status-badge {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: var(--spacing-sm);
-            padding: var(--spacing-sm) var(--spacing-md);
-            border-radius: 20px;
-            font-size: 15px;
-            font-weight: 600;
-            margin-bottom: var(--spacing-md);
-        }
-
-        .status-badge.on {
-            background: rgba(48, 209, 88, 0.15);
-            color: var(--badge-on);
-        }
-
-        .status-badge.off {
-            background: rgba(255, 69, 58, 0.15);
-            color: var(--text-off);
-        }
-
-        .status-badge.emergency {
-            background: rgba(255, 69, 58, 0.2);
-            color: var(--text-off);
-        }
-
-        .status-indicator {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: currentColor;
-            animation: pulse 2s infinite;
-        }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.5; }
-        }
-
-        .status-row {
-            display: flex;
-            justify-content: center;
-            padding-bottom: var(--spacing-md);
-            border-bottom: 1px solid var(--divider);
-        }
-
-        .status-row.hidden { display: none; }
-
-        /* The power really there, by the source's own sensor, as the headline; since when and what DTEK expects
-           under it in the same cell, a tag next to it when the two differ. Without a live sensor the badge above
-           shows DTEK's status alone. */
-        .power { width: 100%; display: flex; flex-direction: column; align-items: center; text-align: center; }
-        .power-now { width: 100%; padding: var(--spacing-md); border-radius: var(--radius-md); }
-        .power.on .power-now { background: rgba(48, 209, 88, 0.14); }
-        .power.off .power-now { background: rgba(255, 69, 58, 0.14); }
-        .power-head { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; }
-        .power-title {
-            display: inline-flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 26px;
-            font-weight: 700;
-            letter-spacing: -0.3px;
-        }
-        .power-title .status-indicator { width: 10px; height: 10px; }
-        .power.on .power-title { color: var(--power-title-on); }
-        .power.off .power-title { color: var(--text-off); }
-        .power-since {
-            font-size: 13px;
-            line-height: 1.4;
-            color: var(--text-secondary);
-            margin-top: 4px;
-            font-variant-numeric: tabular-nums;
-            text-wrap: balance;
-        }
-        .power-tag {
-            padding: 1px 8px;
-            border: 1px solid currentColor;
-            border-radius: 999px;
-            font-size: 12px;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-        .power.on .power-tag { color: var(--power-title-on); }
-        .power.off .power-tag { color: var(--text-off); }
-
-        .info-list {
-            display: flex;
-            flex-direction: column;
-        }
-
-        .info-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: var(--spacing-md) 0;
-            border-bottom: 1px solid var(--divider);
-        }
-
-        .info-row:last-child { border-bottom: none; }
-
-        .info-label {
-            color: var(--text-secondary);
-            font-size: 15px;
-            font-weight: 400;
-        }
-
-        .info-value {
-            font-size: 15px;
-            font-weight: 500;
-            text-align: right;
-        }
-
-        .schedule-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding-bottom: var(--spacing-md);
-            border-bottom: 1px solid var(--divider);
-            margin-bottom: var(--spacing-md);
-        }
-
-        .schedule-title {
-            font-size: 16px;
-            font-weight: 600;
-            display: flex;
-            align-items: center;
-            gap: var(--spacing-sm);
-        }
-
-        .schedule-date {
-            color: var(--text-secondary);
-            font-size: 13px;
-            font-weight: 500;
-        }
-
-        .schedule-grid {
-            display: grid;
-            grid-template-columns: repeat(12, 1fr);
-            gap: 4px;
-        }
-
-        .hour {
-            aspect-ratio: 1;
-            border-radius: var(--radius-sm);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 11px;
-            font-weight: 600;
-            transition: transform var(--transition), box-shadow var(--transition);
-        }
-
-        .hour.on { background: var(--power-on); color: #fff; }
-        .hour.off { background: var(--power-off); color: #fff; }
-        .hour.half-first { background: linear-gradient(180deg, var(--power-off) 50%, var(--power-on) 50%); color: #fff; }
-        .hour.half-second { background: linear-gradient(180deg, var(--power-on) 50%, var(--power-off) 50%); color: #fff; }
-
-        .hour.current {
-            transform: scale(1.1);
-            box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(0, 0, 0, 0.3);
-            z-index: 1;
-        }
-
-        .schedule-footer {
-            margin-top: var(--spacing-md);
-            padding-top: var(--spacing-md);
-            border-top: 1px solid var(--divider);
-        }
-
-        .stats {
-            display: flex;
-            justify-content: space-around;
-        }
-
-        .stat {
-            text-align: center;
-        }
-
-        .stat-value {
-            font-size: 20px;
-            font-weight: 700;
-            font-variant-numeric: tabular-nums;
-        }
-
-        .stat-value.on { color: var(--text-on); }
-        .stat-value.off { color: var(--stat-off); }
-
-        .stat-label {
-            font-size: 11px;
-            color: var(--text-secondary);
-            margin-top: 2px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
         }
 
         .empty-state {
@@ -337,23 +118,6 @@
 
         .toast.error { background: rgba(255, 69, 58, 0.9); }
 
-        .skeleton {
-            background: linear-gradient(90deg, var(--divider) 25%, transparent 50%, var(--divider) 75%);
-            background-size: 200% 100%;
-            animation: shimmer 1.5s infinite;
-            border-radius: var(--radius-sm);
-        }
-
-        @keyframes shimmer {
-            0% { background-position: 200% 0; }
-            100% { background-position: -200% 0; }
-        }
-
-        .status-badge.planned {
-            background: rgba(255, 159, 10, 0.15);
-            color: var(--text-warn);
-        }
-
         .notice {
             font-size: 14px;
             line-height: 1.4;
@@ -381,150 +145,11 @@
             gap: var(--spacing-md);
         }
 
-        .inverter {
-            margin-top: var(--spacing-sm);
-            background: rgba(127, 127, 127, 0.12);
-            border-radius: var(--radius-md);
-            padding: var(--spacing-md) 10px 10px;
-        }
-
-        .inverter-value {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 4px;
-            font-size: 15px;
-            font-weight: 700;
-            white-space: nowrap;
-            font-variant-numeric: tabular-nums;
-        }
-
-        .inverter-value svg { width: 14px; height: 14px; flex: none; }
-
-        .inverter-label {
-            font-size: 10px;
-            letter-spacing: 0.3px;
-            text-transform: uppercase;
-            color: var(--text-secondary);
-            margin-top: 3px;
-        }
-
-        .inverter .on { color: var(--text-on); }
-        .inverter .off { color: var(--text-off); }
-        .inverter .sun { color: var(--text-sun); }
-        .inverter .night { color: var(--text-night); }
-        .inverter .muted { color: var(--text-secondary); }
-
-        /* krem: where the house's power comes from right now */
-        .hub { display: flex; flex-direction: column; align-items: center; }
-        .hub-row { display: flex; align-items: center; width: 100%; }
-        .hub-node {
-            background: var(--hub-node-bg);
-            border-radius: 12px;
-            padding: 7px 8px;
-            text-align: center;
-            box-sizing: border-box;
-            min-width: 80px;
-        }
-        .hub-row .hub-node { width: 80px; flex: none; }
-        .hub svg { display: block; margin: 0 auto 2px; }
-        .hub-node svg { width: 18px; height: 18px; }
-        .hub-value { font-size: 15px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-        .hub-label { font-size: 10px; letter-spacing: 0.3px; text-transform: uppercase; color: var(--text-secondary); }
-        .hub-flow { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
-        .hub-home {
-            width: 96px;
-            height: 96px;
-            flex: none;
-            border-radius: 50%;
-            border: 2px solid var(--divider);
-            background: var(--hub-node-bg);
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-        }
-        .hub-home svg { width: 22px; height: 22px; }
-        .hub-home .hub-value { font-size: 18px; }
-        .hub-home.src-grid { border-color: var(--text-on); }
-        .hub-home.src-battery { border-color: var(--text-off); }
-        .hub-home.src-sun { border-color: var(--text-sun); }
-        /* Today in the diagram's top corners: what the grid gave so far on its side, and what the panels
-           gave against the day's forecast on the other. */
-        #inverter { position: relative; }
-        .day-total { position: absolute; top: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-        .day-total.grid-side { left: 12px; }
-        .day-total.sun-side { right: 12px; text-align: right; }
-        .day-total-value { font-size: 13px; font-weight: 700; color: var(--text-secondary); }
-        .day-total-label { font-size: 10px; color: var(--text-secondary); margin-top: 1px; }
-        /* A link is grey and arrowless while nothing flows; its colour and arrow say what does and where. */
-        .hub-link { flex: 1; display: flex; align-items: center; color: var(--divider); }
-        .hub-link .line { flex: 1; height: 2px; background: currentColor; }
-        .hub-link svg { width: 8px; height: 12px; flex: none; margin: 0; display: none; }
-        .hub-link.to-home svg.to-home, .hub-link.to-side svg.to-side { display: block; }
-        .hub-vline { display: flex; flex-direction: column; align-items: center; height: 20px; color: var(--divider); }
-        .hub-vline .line { width: 2px; flex: 1; background: currentColor; }
-        .hub-vline svg { width: 12px; height: 8px; margin: 0; display: none; }
-        .hub-vline.to-home svg { display: block; }
         @media (prefers-reduced-motion: reduce) {
-            .hour.changed, .card { animation: none !important; }
+            .ribbon-seg.changed::before, .card { animation: none !important; }
         }
 
-        .inverter-footer {
-            display: flex;
-            justify-content: space-between;
-            margin-top: var(--spacing-lg);
-            padding: 0 4px;
-            font-size: 13px;
-            color: var(--text-secondary);
-        }
-
-        .batteries-stats { display: grid; gap: var(--spacing-xs); text-align: center; }
-        .battery { display: flex; flex-direction: column; justify-content: center; }
-        .battery + .battery { border-left: 1px solid var(--divider); }
-        .battery.stale { opacity: 0.5; }
-        .battery-flow { font-size: 12px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
-        .battery-flow:empty { display: none; }
-
-        /* krem, the owner only: deye-reserve's TOU table, a range a row: the hours, the target SOC as a bar and
-           a number, and the bolt where it charges from the grid. */
-        .tou-status { font-size: 13px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; }
-        .tou-status.written { color: var(--text-on); }
-        .tou-status.pending { color: var(--text-warn); }
-        .tou-status.failed { color: var(--text-off); }
-        .tou-rows {
-            display: grid;
-            grid-template-columns: minmax(3.4em, max-content) 1fr 2.6em 14px;
-            align-items: center;
-            column-gap: var(--spacing-md);
-            row-gap: 10px;
-        }
-        .tou-time { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
-        .tou-bar { height: 6px; border-radius: 3px; background: var(--hub-node-bg); overflow: hidden; }
-        .tou-bar > div { height: 100%; border-radius: 3px; background: var(--text-secondary); opacity: 0.6; }
-        .tou-bar.charge > div { background: var(--text-on); opacity: 1; }
-        .tou-soc { font-size: 15px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
-        .tou-bolt { display: flex; color: var(--text-on); }
-        .tou-bolt svg { width: 14px; height: 14px; }
-        .tou-time.now, .tou-soc.now { color: var(--accent); }
-        .tou-time.now { font-weight: 700; }
-        .tou-note { font-size: 13px; line-height: 1.4; color: var(--text-warn); margin-bottom: var(--spacing-md); }
-        .tou-why {
-            margin-top: var(--spacing-md);
-            padding-top: var(--spacing-md);
-            border-top: 1px solid var(--divider);
-            font-size: 12px;
-            line-height: 1.45;
-            color: var(--text-secondary);
-        }
-        .tou-why-at { font-weight: 600; font-variant-numeric: tabular-nums; margin-right: 4px; }
-
-        .inverter-time { color: var(--text-primary); font-weight: 500; }
-        .inverter.stale .hub { opacity: 0.5; }
-        .inverter.stale .inverter-time { color: var(--text-warn); }
-
-        /* kem's typeface: the Latin and Cyrillic of WenQuanYi Zen Hei 0.9.45 (GPL-2 with the font embedding
+        /* The typeface: the Latin and Cyrillic of WenQuanYi Zen Hei 0.9.45 (GPL-2 with the font embedding
            exception), 11 KB, made with pyftsubset; see README. It has one weight, declared for all of them so
            that no browser thickens it by itself. */
         @font-face {
@@ -532,21 +157,17 @@
             font-weight: 100 900;
             src: url(data:font/woff2;base64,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) format('woff2');
         }
-        body.kem { font-family: 'Kem Zen Hei', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
 
-        /* kem: the power now, what comes next, the batteries, and each day as a ribbon. */
-        .kem #statusCard, body:not(.kem) .kem-only { display: none !important; }
-        .kem .card { border-radius: 18px; }
         .power-card { position: relative; overflow: hidden; }
         /* One flat colour, the same in both themes: the card is the status. */
-        .kem .power-card.on, .kem .power-card.off {
+        .power-card.on, .power-card.off {
             --now-text: #fff;
             --text-secondary: rgba(255, 255, 255, 0.78);
             --hairline: rgba(255, 255, 255, 0.2);
             color: #fff;
         }
-        .kem .power-card.on { background: #1f7a3f; }
-        .kem .power-card.off { background: #a93a32; }
+        .power-card.on { background: #1f7a3f; }
+        .power-card.off { background: #a93a32; }
         .now-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
         .now-title { font-size: 28px; line-height: 1.15; font-weight: 700; letter-spacing: -0.5px; color: var(--now-text, inherit); }
         .now-tag { font-size: 14px; font-weight: 600; color: var(--now-text); white-space: nowrap; }
@@ -629,23 +250,12 @@
 
         .hidden { display: none !important; }
 
-        /* Telegram Desktop opens the mini app about 600px tall: tighten the spacing so the status card
-           and today's schedule fit without scrolling. The diagram keeps its size. */
+        /* Telegram Desktop opens the mini app about 600px tall: tighten the spacing so the first card
+           and today's schedule fit without scrolling. */
         @media (max-height: 720px) {
             body { padding: var(--spacing-md); }
             .container { gap: var(--spacing-sm); }
-            .card { padding: var(--spacing-md); }
-            .status-badge { padding: 6px var(--spacing-md); margin-bottom: 0; }
-            .status-row { padding-bottom: var(--spacing-sm); }
-            .power-now { padding: var(--spacing-sm); }
-            .power-title { font-size: 22px; }
-            .info-row { padding: 7px 0; }
-            .inverter { padding: var(--spacing-sm) 8px 8px; }
-            .inverter-footer { margin-top: var(--spacing-md); font-size: 12px; }
-            .schedule-header { padding-bottom: var(--spacing-sm); margin-bottom: var(--spacing-sm); }
-            .schedule-footer { margin-top: var(--spacing-sm); padding-top: var(--spacing-sm); }
-            .stat-value { font-size: 17px; }
-            .kem .card { padding: 14px var(--spacing-lg); }
+            .card { padding: 14px var(--spacing-lg); }
             .next, .now-notice { margin-top: 10px; padding-top: 10px; }
             .now-updated { bottom: 14px; }
             .day-head, .day-foot { margin: 0 0 10px; }
@@ -656,7 +266,7 @@
 </head>
 <body>
     <div class="container">
-        <div class="card power-card kem-only" id="now">
+        <div class="card power-card" id="now">
             <div class="now-top">
                 <div class="now-head">
                     <div class="now-title" id="nowTitle"></div>
@@ -674,87 +284,7 @@
                 <span id="nowUpdatedTime"></span>
             </div>
         </div>
-        <div class="card kem-only hidden" id="packsCard"><div class="packs" id="packs"></div></div>
-
-        <div class="card" id="statusCard">
-            <div class="status-row" id="statusRow">
-                <div class="status-badge" id="statusBadge">
-                    <span class="status-indicator"></span>
-                    <span id="statusText"></span>
-                </div>
-                <div class="power hidden" id="power">
-                    <div class="power-now">
-                        <div class="power-head">
-                            <div class="power-title"><span class="status-indicator"></span><span id="powerTitle"></span></div>
-                            <span class="power-tag hidden" id="powerTag"></span>
-                        </div>
-                        <div class="power-since" id="powerSince"></div>
-                    </div>
-                </div>
-            </div>
-            <div class="info-list">
-                <div class="info-row hidden" id="reasonRow">
-                    <span class="info-label" data-i18n="reason"></span>
-                    <span class="info-value" id="reasonText">-</span>
-                </div>
-                <div class="info-row hidden" id="startRow">
-                    <span class="info-label" data-i18n="start"></span>
-                    <span class="info-value" id="startTime">-</span>
-                </div>
-                <div class="info-row hidden" id="restorationRow">
-                    <span class="info-label" data-i18n="restoration"></span>
-                    <span class="info-value" id="restorationTime">-</span>
-                </div>
-                <div class="info-row" id="updatedRow">
-                    <span class="info-label" data-i18n="lastUpdated"></span>
-                    <span class="info-value" id="updatedTime">-</span>
-                </div>
-            </div>
-            <div class="inverter hidden" id="batteries">
-                <div class="batteries-stats" id="batteriesStats"></div>
-            </div>
-            <div class="inverter hidden" id="inverter">
-                <div class="day-total grid-side hidden" id="gridDay">
-                    <div class="day-total-value" id="gridDayValue"></div>
-                    <div class="day-total-label" id="gridDayLabel"></div>
-                </div>
-                <div class="day-total sun-side hidden" id="sunDay">
-                    <div class="day-total-value" id="sunDayValue"></div>
-                    <div class="day-total-label" id="sunDayLabel"></div>
-                </div>
-                <div class="hub">
-                    <div class="hub-node" id="hubSun">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-                        <div class="hub-value"></div>
-                        <div class="hub-label" data-i18n="solar"></div>
-                    </div>
-                    <div class="hub-vline" id="hubSunLink"><div class="line"></div><svg viewBox="0 0 12 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1 1 5 6 5-6"/></svg></div>
-                    <div class="hub-row">
-                        <div class="hub-node" id="hubGrid">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 5 13h6l-1 8 8-10h-6z"/></svg>
-                            <div class="hub-value"></div>
-                            <div class="hub-label" data-i18n="grid"></div>
-                        </div>
-                        <div class="hub-link" id="hubGridLink"><div class="line"></div><svg class="to-home" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1 1 6 5-6 5"/></svg></div>
-                        <div class="hub-home" id="hubHome">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>
-                            <div class="hub-value"></div>
-                            <div class="hub-label" data-i18n="home"></div>
-                        </div>
-                        <div class="hub-link" id="hubBatteryLink"><svg class="to-home" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 1 1 6l6 5"/></svg><div class="line"></div><svg class="to-side" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1 1 6 5-6 5"/></svg></div>
-                        <div class="hub-node" id="hubBattery">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 10v4"/></svg>
-                            <div class="hub-value"></div>
-                            <div class="hub-flow" id="hubBatteryFlow"></div>
-                        </div>
-                    </div>
-                </div>
-                <div class="inverter-footer">
-                    <span data-i18n="inverter"></span>
-                    <span class="inverter-time" id="inverterTime">-</span>
-                </div>
-            </div>
-        </div>
+        <div class="card hidden" id="packsCard"><div class="packs" id="packs"></div></div>
 
         <div class="card notice hidden" id="noticeCard"></div>
         <div class="card notice muted hidden" id="staleCard"></div>
@@ -764,14 +294,6 @@
         </div>
 
         <div id="days"></div>
-
-        <div class="card hidden" id="touCard">
-            <div class="schedule-header">
-                <span class="schedule-title" data-i18n="touTitle"></span>
-                <span class="tou-status" id="touStatus"></span>
-            </div>
-            <div id="touBody"></div>
-        </div>
     </div>
 
     <div class="toast" id="toast"></div>
@@ -780,14 +302,13 @@
     (() => {
         'use strict';
 
-        const API_ENDPOINT = '/api/v1/schedule';
+        const API_ENDPOINT = '/api/v1/schedule?source=kem';
         // While the home server does not answer (the tunnel or the server down), the same data from the reserve on
         // Cloudflare (edge/worker.js), which also serves this page then. Only the page itself goes through the
         // reserve's Worker; asking the home server goes straight through the tunnel and costs the reserve nothing.
-        const RESERVE_API = {
-            'dtek-schedule.comeodore.services': 'https://dtek-edge.maksymchuk-vladimir.workers.dev/page/kem',
-            'dtek-krem-schedule.comeodore.services': 'https://dtek-edge.maksymchuk-vladimir.workers.dev/page/krem',
-        }[location.hostname];
+        // Not on the LAN, where the reserve does not take the page's requests.
+        const RESERVE_API = location.hostname === 'dtek-schedule.comeodore.services'
+            ? 'https://dtek-edge.maksymchuk-vladimir.workers.dev/page/kem' : null;
         // What Cloudflare answers for a tunnel or origin that is down (as ORIGIN_DOWN in edge/worker.js).
         const HOME_DOWN = [502, 503, 504, 520, 521, 522, 523, 524, 530];
         const HOME_TIMEOUT = 8000;
@@ -795,9 +316,6 @@
         // While the reserve on Cloudflare answers (`reserve`), once a minute: its data changes no faster (DTEK
         // every 5 min, the power and Deye about once a minute), and its requests count against a daily limit.
         const RESERVE_REFRESH = 60000;
-        // The owner's TOU table: the server checks Telegram's signed initData; it changes at most every few minutes.
-        const TOU_ENDPOINT = '/api/v1/reserve/table';
-        const TOU_REFRESH = 30000;
 
         const $ = id => document.getElementById(id);
 
@@ -808,33 +326,18 @@
                 emergencyOutage: 'Emergency outage',
                 plannedOutage: 'Planned outage',
                 otherOutage: 'Outage',
-                scheduleOutage: 'Outage by schedule',
-                possibleOutage: 'Possible outage',
-                schedulePowerOn: 'Power on by schedule',
                 powerOn: 'Power on',
                 powerIsOn: 'Power is on',
                 powerIsOff: 'No power',
                 since: 'since',
-                expectedSchedule: 'Scheduled outage',
-                expectedMaybe: 'Possible scheduled outage',
-                expectedDtek: 'DTEK: outage',
                 until: 'until',
-                dueBack: 'Due back by schedule at',
-                asScheduled: 'As scheduled',
                 backEarly: 'back early',
                 notOffYet: 'not off yet',
                 runningLate: 'running late',
                 unscheduled: 'unscheduled',
                 notAsScheduled: 'not as scheduled',
-                reason: 'Reason',
-                start: 'Start',
-                restoration: 'Restoration',
                 lastUpdated: 'DTEK data last updated',
-                today: '📅 Today',
-                tomorrow: '📅 Tomorrow',
                 line: 'Line',
-                power: 'Power',
-                outages: 'Outages',
                 noSchedule: 'Schedule not published',
                 suspended: '⚠️ Hourly schedules don\'t apply right now, the restoration time may change.',
                 multiLine: 'The house is fed by two lines; DTEK doesn\'t know which one feeds a given flat.',
@@ -844,19 +347,6 @@
                 stale: 'Data may be outdated, last successful update',
                 reserve: 'The home server is down, so the service runs from the cloud and data may come with a delay.',
                 loadError: '⚠️ Load error',
-                grid: 'Grid',
-                gridOn: 'On',
-                gridOff: 'Off',
-                battery: 'Battery',
-                solar: 'Solar',
-                kwh: 'kWh',
-                sunOf: 'of',
-                kwhToday: 'today',
-                night: 'night',
-                day: 'day',
-                sunForecast: 'forecast',
-                inverter: 'Last data update',
-                watt: 'W',
                 kilowatt: 'kW',
                 volt: 'V',
                 home: 'Home',
@@ -881,20 +371,8 @@
                 powerDay: ['', ' of power'],
                 noPowerLeft: 'No power left today',
                 notPublished: 'Not published yet',
-                touTitle: '🔋 TOU table',
-                touWritten: '✓ in the inverter',
-                touOff: 'recommendation only',
-                touPending: 'not in the inverter yet',
-                touFailed: 'not written',
-                touToday: 'Today',
-                touTomorrow: 'Tomorrow',
-                touBoth: 'Today and tomorrow',
-                touFrom: 'from',
-                touCharge: 'charge from the grid',
-                touSafe: 'Safe table 90/45',
-                touKept: 'Plan of',
-                touStale: 'The plan has not been updated since',
-                touNone: 'No plan for today'
+                today: 'Today',
+                tomorrow: 'Tomorrow'
             },
             uk: {
                 loading: 'Завантаження...',
@@ -902,33 +380,18 @@
                 emergencyOutage: 'Аварійне відключення',
                 plannedOutage: 'Планове відключення',
                 otherOutage: 'Відключення',
-                scheduleOutage: 'Відключення за графіком',
-                possibleOutage: 'Можливе відключення',
-                schedulePowerOn: 'За графіком світло має бути',
                 powerOn: 'Світло є',
                 powerIsOn: 'Світло є',
                 powerIsOff: 'Світла немає',
                 since: 'з',
-                expectedSchedule: 'За графіком — відключення',
-                expectedMaybe: 'За графіком — можливе відключення',
-                expectedDtek: 'ДТЕК: відключення',
                 until: 'до',
-                dueBack: 'За графіком світло мало бути з',
-                asScheduled: 'За графіком',
                 backEarly: 'увімкнули раніше',
                 notOffYet: 'ще не вимкнули',
                 runningLate: 'затримується',
                 unscheduled: 'поза графіком',
                 notAsScheduled: 'не за графіком',
-                reason: 'Причина',
-                start: 'Початок',
-                restoration: 'Відновлення',
                 lastUpdated: 'Дані ДТЕК від',
-                today: '📅 Сьогодні',
-                tomorrow: '📅 Завтра',
                 line: 'Лінія',
-                power: 'Зі світлом',
-                outages: 'Відключення',
                 noSchedule: 'Графік не опубліковано',
                 suspended: '⚠️ Графіки погодинних відключень зараз не діють, час відновлення може змінюватися.',
                 multiLine: 'Будинок живлять дві лінії, ДТЕК не знає, яка саме живить конкретну квартиру.',
@@ -938,19 +401,6 @@
                 stale: 'Дані можуть бути застарілими, останнє оновлення',
                 reserve: 'Домашній сервер не працює, сервіс працює через хмару, тому дані можуть надходити із затримкою.',
                 loadError: '⚠️ Помилка',
-                grid: 'Мережа',
-                gridOn: 'Є',
-                gridOff: 'Немає',
-                battery: 'Батарея',
-                solar: 'Сонце',
-                kwh: 'кВт·год',
-                sunOf: 'з',
-                kwhToday: 'сьогодні',
-                night: 'ніч',
-                day: 'день',
-                sunForecast: 'прогноз',
-                inverter: 'Останнє оновлення інформації',
-                watt: 'Вт',
                 kilowatt: 'кВт',
                 volt: 'В',
                 home: 'Дім',
@@ -975,20 +425,8 @@
                 powerDay: ['', ' зі світлом'],
                 noPowerLeft: 'Сьогодні світла більше не буде',
                 notPublished: 'Ще не опубліковано',
-                touTitle: '🔋 Таблиця TOU',
-                touWritten: '✓ в інверторі',
-                touOff: 'лише рекомендація',
-                touPending: 'ще не в інверторі',
-                touFailed: 'не записано',
-                touToday: 'Сьогодні',
-                touTomorrow: 'Завтра',
-                touBoth: 'Сьогодні і завтра',
-                touFrom: 'з',
-                touCharge: 'заряд від мережі',
-                touSafe: 'Безпечна таблиця 90/45',
-                touKept: 'План від',
-                touStale: 'План не оновлювався з',
-                touNone: 'Плану на сьогодні немає'
+                today: 'Сьогодні',
+                tomorrow: 'Завтра'
             }
         };
 
@@ -997,11 +435,8 @@
             lang: 'en',
             daysKey: null,
             datesSeen: new Set(),
-            slotsSeen: {},          // "date|line" → slots as last shown, to flash the hours that change
+            slotsSeen: {},          // "date|line" → slots as last shown, to flash the stretches that change
             isFirst: true,
-            touAt: 0,               // when the TOU table was last asked for
-            touKey: null,
-            touDenied: false,       // not the owner (or no table here): not asked again
             reserve: false          // the last answer came from the reserve on Cloudflare
         };
 
@@ -1038,341 +473,14 @@
             });
         };
 
-        const STATUS_CLASS = {
-            power_on: 'on',
-            power_off: 'off',
-            power_off_first_30: 'half-first',
-            power_off_second_30: 'half-second'
-        };
-
-        const renderGrid = (slots, isToday, before) => {
-            const grid = el('div', 'schedule-grid');
-            const hour = new Date().getHours();
-            slots.forEach((status, h) => {
-                const current = isToday && h === hour ? ' current' : '';
-                const changed = before && before[h] !== status ? ' changed' : '';
-                grid.appendChild(el('div', `hour ${STATUS_CLASS[status] || 'on'}${current}${changed}`, String(h)));
-            });
-            return grid;
-        };
-
-        const renderStats = slots => {
-            let on = 0, off = 0;
-            slots.forEach(s => {
-                if (s === 'power_on') on += 60;
-                else if (s === 'power_off') off += 60;
-                else { on += 30; off += 30; }
-            });
-            const footer = el('div', 'schedule-footer');
-            const stats = el('div', 'stats');
-            [[on, 'on', 'power'], [off, 'off', 'outages']].forEach(([mins, cls, label]) => {
-                const stat = el('div', 'stat');
-                stat.appendChild(el('div', `stat-value ${cls}`, formatDuration(mins)));
-                stat.appendChild(el('div', 'stat-label', t(label)));
-                stats.appendChild(stat);
-            });
-            footer.appendChild(stats);
-            return footer;
-        };
-
-        const renderDay = day => {
-            const card = el('div', 'card');
-            const header = el('div', 'schedule-header');
-            header.appendChild(el('span', 'schedule-title', t(day.is_today ? 'today' : 'tomorrow')));
-            header.appendChild(el('span', 'schedule-date', day.label));
-            card.appendChild(header);
-
-            const hasOutages = day.lines.some(line => line.slots.some(s => s !== 'power_on'));
-            // A tomorrow without outages is how DTEK shows "not published yet".
-            if (!hasOutages && !day.is_today) {
-                card.appendChild(el('div', 'empty-state', t('noSchedule')));
-                return card;
-            }
-            const multi = day.lines.length > 1;
-            day.lines.forEach((line, i) => {
-                if (multi) card.appendChild(el('div', 'line-title', `${t('line')} ${i + 1} · ${line.name}`));
-                card.appendChild(renderGrid(line.slots, day.is_today, state.slotsSeen[`${day.date}|${i}`]));
-                if (!multi) card.appendChild(renderStats(line.slots));
-            });
-            return card;
-        };
-
-        // DTEK's region site doesn't post the "no power at your address" notice,
-        // so without one the krem badge follows the schedule instead.
-        const SCHEDULE_STATUS_SOURCES = ['krem'];
-
-        const currentStatus = data => {
-            const outage = data.outage;
-            if (outage || !SCHEDULE_STATUS_SOURCES.includes(data.source)) {
-                const kind = outage ? outage.kind : null;
-                return {
-                    badge: { emergency: 'emergency', planned: 'planned', other: 'off' }[kind] || 'on',
-                    label: { emergency: 'emergencyOutage', planned: 'plannedOutage', other: 'otherOutage' }[kind] || 'powerOn',
-                    reason: outage && outage.reason,
-                    start: outage && outage.start,
-                    end: outage && outage.end
-                };
-            }
-            const scheduled = data.scheduled_status;
-            if (!scheduled) return null;
-            return {
-                badge: { off: 'off', maybe: 'planned' }[scheduled.state] || 'on',
-                label: { off: 'scheduleOutage', maybe: 'possibleOutage' }[scheduled.state] || 'schedulePowerOn',
-                start: scheduled.start,
-                end: scheduled.end
-            };
-        };
-
-        const EXPECTED_OFF = {
-            schedule: 'expectedSchedule', emergency: 'emergencyOutage', planned: 'plannedOutage', dtek: 'expectedDtek'
-        };
+        // DTEK's status alone, for the headline while no sensor at the address is heard.
+        const OUTAGE_NAME = { emergency: 'emergencyOutage', planned: 'plannedOutage', other: 'otherOutage' };
         const VERDICT_TAG = {
             early: 'backEarly', not_yet: 'notOffYet', late: 'runningLate', unscheduled: 'unscheduled', differs: 'notAsScheduled'
         };
 
-        // DTEK's side in the headline: "Scheduled outage until 12:30", "As scheduled" for power on as it should be,
-        // "Power on by schedule" against an outage, or for one running past its end "Due back by schedule at 12:30".
-        const expectedText = power => {
-            const expected = power.expected;
-            if (expected.state === 'on') {
-                if (power.verdict === 'late' && power.due) return `${t('dueBack')} ${power.due}`;
-                return t(power.verdict === 'agree' ? 'asScheduled' : 'schedulePowerOn');
-            }
-            const what = t(expected.state === 'maybe' ? 'expectedMaybe' : EXPECTED_OFF[expected.kind] || 'expectedDtek');
-            return expected.until ? `${what} ${t('until')} ${expected.until}` : what;
-        };
-
-        // data.power: the server's view of the source's own sensor against DTEK's notice or schedule.
-        const renderPower = power => {
-            $('power').className = `power ${power.state}`;
-            $('powerTitle').textContent = t(power.state === 'on' ? 'powerIsOn' : 'powerIsOff');
-            const tag = power.expected && VERDICT_TAG[power.verdict];
-            $('powerTag').classList.toggle('hidden', !tag);
-            $('powerTag').textContent = tag ? t(tag) : '';
-
-            // "Since 16:46 · scheduled outage until 20:00": a phrase after the time starts lower case, unless
-            // it starts with a name ("DTEK: outage"). The building's inverters give no time, DTEK's side alone.
-            let expected = power.expected ? expectedText(power) : '';
-            if (power.since && /^.\p{Ll}/u.test(expected)) {
-                expected = expected.charAt(0).toLowerCase() + expected.slice(1);
-            }
-            const since = power.since && `${t('since')} ${power.since}`;
-            const line = [since, expected].filter(Boolean).join(' · ');
-            $('powerSince').classList.toggle('hidden', !line);
-            $('powerSince').textContent = line.charAt(0).toUpperCase() + line.slice(1);
-        };
-
-        const renderStatus = (status, updated, power) => {
-            $('statusRow').classList.toggle('hidden', !status && !power);
-            $('statusBadge').classList.toggle('hidden', !!power);
-            $('power').classList.toggle('hidden', !power);
-            if (power) {
-                renderPower(power);
-            } else if (status) {
-                $('statusBadge').className = `status-badge ${status.badge}`;
-                $('statusText').textContent = t(status.label);
-            }
-
-            const detail = (rowId, valueId, value) => {
-                $(rowId).classList.toggle('hidden', !value);
-                if (value) $(valueId).textContent = value;
-            };
-            detail('reasonRow', 'reasonText', status && status.reason);
-            detail('startRow', 'startTime', status && status.start);
-            detail('restorationRow', 'restorationTime', status && status.end);
-            $('updatedTime').textContent = updated || '-';
-        };
-
-        const formatPower = watts => {
-            const abs = Math.abs(watts);
-            return abs < 1000 ? `${Math.round(abs)} ${t('watt')}` : `${(abs / 1000).toFixed(1)} ${t('kilowatt')}`;
-        };
-
-        // Below this the flow is noise: a battery or grid this close to zero counts as idle.
+        // Below this the flow is noise: a battery this close to zero counts as idle.
         const IDLE_W = 50;
-
-        const kwh = v => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
-
-        // The diagram's top-left corner: what the grid gave today, the cheap night first, then the day
-        // ("2.1 / 5.5", "night / day"); the total alone ("7.6", "kWh today") until the split is known.
-        const renderGridDay = (done, night, day) => {
-            $('gridDay').classList.toggle('hidden', done == null);
-            if (done == null) return;
-            const split = night != null && day != null;
-            $('gridDayValue').innerHTML = split
-                ? `<span class="night">${kwh(night)}</span> / <span class="on">${kwh(day)}</span>`
-                : `<span class="on">${kwh(done)}</span>`;
-            $('gridDayLabel').textContent = split ? `${t('night')} / ${t('day')}` : `${t('kwh')} ${t('kwhToday')}`;
-        };
-
-        // The top-right one: what the panels gave today against deye-reserve's forecast for the
-        // whole day ("1.7 of 3.8", "kWh today"); either half alone when the other is missing.
-        const renderSunDay = (done, forecast) => {
-            const hasDone = done != null, hasForecast = forecast != null && forecast > 0;
-            $('sunDay').classList.toggle('hidden', !hasDone && !hasForecast);
-            const value = $('sunDayValue');
-            if (hasDone && hasForecast) {
-                value.innerHTML = `<span class="sun">${kwh(done)}</span> ${t('sunOf')} ${kwh(forecast)}`;
-            } else if (hasDone) {
-                value.innerHTML = `<span class="sun">${kwh(done)}</span>`;
-            } else if (hasForecast) {
-                value.textContent = `≈${kwh(forecast)}`;
-            }
-            $('sunDayLabel').textContent = `${t('kwh')} ${hasDone ? t('kwhToday') : t('sunForecast')}`;
-        };
-
-        // Only the source the inverter belongs to (krem) gets data.inverter: the house in the middle,
-        // sun above, grid and battery at the sides, links coloured and arrowed by what flows where.
-        const renderInverter = inv => {
-            $('inverter').classList.toggle('hidden', !inv);
-            if (!inv) return;
-            $('inverter').classList.toggle('stale', inv.stale);
-            const node = (id, text, cls) => {
-                const value = $(id).querySelector('.hub-value');
-                value.textContent = text;
-                value.className = cls ? `hub-value ${cls}` : 'hub-value';
-                $(id).querySelector('svg').setAttribute('class', cls || '');
-            };
-            const watts = w => (w == null ? '–' : formatPower(w));
-
-            const fromGrid = inv.grid_present && inv.grid_w >= IDLE_W ? inv.grid_w : 0;
-            const fromSun = inv.pv_w >= IDLE_W ? inv.pv_w : 0;
-            const flow = inv.battery_w || 0;
-            const fromBattery = flow <= -IDLE_W ? -flow : 0;
-            const charging = flow >= IDLE_W;
-
-            node('hubGrid', !inv.grid_present ? t('gridOff') : fromGrid ? formatPower(fromGrid) : t('gridOn'),
-                inv.grid_present ? 'on' : 'off');
-            $('hubGridLink').className = fromGrid ? 'hub-link to-home on' : 'hub-link';
-            renderGridDay(inv.grid_today_kwh, inv.grid_night_kwh, inv.grid_day_kwh);
-
-            node('hubSun', watts(inv.pv_w), fromSun ? 'sun' : 'muted');
-            $('hubSunLink').className = fromSun ? 'hub-vline to-home sun' : 'hub-vline';
-            renderSunDay(inv.pv_today_kwh, inv.pv_forecast_kwh);
-
-            const batteryCls = fromBattery ? 'off' : charging ? 'on' : '';
-            node('hubBattery', inv.soc == null ? '–' : `${Math.round(inv.soc)}%`, '');
-            $('hubBattery').querySelector('svg').setAttribute('class', batteryCls);
-            const batteryFlow = $('hubBatteryFlow');
-            batteryFlow.textContent = batteryCls ? `${flow > 0 ? '+' : '−'}${formatPower(flow)}` : t('battery');
-            batteryFlow.className = batteryCls ? `hub-flow ${batteryCls}` : 'hub-label';
-            $('hubBatteryLink').className = fromBattery ? 'hub-link to-home off' : charging ? 'hub-link to-side on' : 'hub-link';
-
-            node('hubHome', watts(inv.load_w), '');
-            const main = Math.max(fromGrid, fromSun, fromBattery);
-            const ring = !main ? '' : main === fromBattery ? ' src-battery' : main === fromSun ? ' src-sun' : ' src-grid';
-            $('hubHome').className = 'hub-home' + ring;
-            $('inverterTime').textContent = inv.time;
-        };
-
-        const BATTERY_ICONS = {
-            home: '<path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/>',
-            elevator: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m9 9 3-3 3 3M9 15l3 3 3-3"/>',
-            water: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>'
-        };
-        const BATTERY_ICON = '<rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 10v4"/>';
-
-        // Batteries shown with this source: the home one from HA, the building's from Deye.
-        const renderBatteries = rows => {
-            $('batteries').classList.toggle('hidden', !rows.length);
-            const stats = $('batteriesStats');
-            stats.style.gridTemplateColumns = `repeat(${rows.length || 1}, minmax(0, 1fr))`;
-            stats.replaceChildren(...rows.map(row => {
-                const value = el('div', 'inverter-value');
-                value.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
-                    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-                    (BATTERY_ICONS[row.name] || BATTERY_ICON) + '</svg>';
-                value.appendChild(el('span', '', row.soc == null ? '–' : `${Math.round(row.soc)}%`));
-                const w = row.battery_w || 0;
-                const flow = Math.abs(w) < IDLE_W ? ''
-                    : `${w > 0 ? '+' : '−'}${(Math.abs(w) / 1000).toFixed(1)} ${t('kilowatt')}`;
-                // The grid's voltage at the home inverter, only while it sees the grid.
-                const label = row.grid_v == null ? t(row.name) : `${t(row.name)} · ${Math.round(row.grid_v)}\u00a0${t('volt')}`;
-                const column = el('div', row.stale ? 'battery stale' : 'battery');
-                column.append(value, el('div', `battery-flow ${w > 0 ? 'on' : 'off'}`, flow), el('div', 'inverter-label', label));
-                return column;
-            }));
-        };
-
-        const BOLT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
-            'stroke-linejoin="round" aria-hidden="true"><path d="M13 3 5 13h6l-1 8 8-10h-6z"/></svg>';
-
-        // "07" on whole hours, "16:45" when a table has a quarter-hour charge; the day's end is 24.
-        const touTime = (minute, whole) => {
-            const h = String(Math.floor(minute / 60)).padStart(2, '0');
-            return whole ? h : `${h}:${String(minute % 60).padStart(2, '0')}`;
-        };
-
-        // deye-reserve's table, as the server merged it: a row per range (23–07 runs past midnight), the
-        // one the inverter is in now in the accent colour; tomorrow's too when it differs, with when it starts.
-        const renderTou = data => {
-            const body = [];
-            if (data.fallback) {
-                const lead = data.kept_from ? `${t('touKept')} ${data.kept_from}` : t('touSafe');
-                body.push(el('div', 'tou-note', `⚠️ ${lead}: ${data.fallback}`));
-            }
-            if (data.stale) body.push(el('div', 'tou-note', `⚠️ ${t('touStale')} ${data.at}`));
-            data.blocks.forEach(block => {
-                const title = { today: 'touToday', tomorrow: 'touTomorrow', both: 'touBoth' }[block.kind];
-                const from = block.from ? ` · ${t('touFrom')} ${block.from}` : '';
-                body.push(el('div', 'line-title', `${t(title)}, ${block.dates}${from}`));
-                const whole = block.ranges.every(r => r.start % 60 === 0 && r.end % 60 === 0);
-                const rows = el('div', 'tou-rows');
-                block.ranges.forEach(r => {
-                    const cls = `${r.now ? ' now' : ''}${r.charge ? ' charge' : ''}`;
-                    const bar = el('div', `tou-bar${cls}`);
-                    const fill = el('div');
-                    fill.style.width = `${r.soc}%`;
-                    bar.appendChild(fill);
-                    const bolt = el('div', `tou-bolt${cls}`);
-                    if (r.charge) {
-                        bolt.innerHTML = BOLT;
-                        bolt.title = t('touCharge');
-                    }
-                    rows.append(el('div', `tou-time${cls}`, `${touTime(r.start, whole)}–${touTime(r.end, whole)}`),
-                        bar, el('div', `tou-soc${cls}`, `${r.soc}%`), bolt);
-                });
-                body.push(rows);
-            });
-            if (!data.blocks.length) body.push(el('div', 'empty-state', t('touNone')));
-            if (data.why) {
-                const why = el('div', 'tou-why');
-                why.append(el('span', 'tou-why-at', data.why.at), data.why.reasons.join('; '));
-                body.push(why);
-            }
-            $('touBody').replaceChildren(...body);
-            const status = { written: 'touWritten', off: 'touOff', pending: 'touPending', failed: 'touFailed' }[data.status];
-            $('touStatus').textContent = status ? t(status) : '';
-            $('touStatus').className = `tou-status ${data.status || ''}`;
-            $('touCard').classList.remove('hidden');
-        };
-
-        // Asked for only inside Telegram, with its signed initData; anyone but the owner gets 403 once and the
-        // page stays as it was. A failed refresh keeps the table shown.
-        const fetchTou = async () => {
-            const initData = state.tg?.initData;
-            if (!initData || state.touDenied || Date.now() - state.touAt < TOU_REFRESH) return;
-            state.touAt = Date.now();
-            try {
-                const res = await fetch(`${TOU_ENDPOINT}?_t=${Date.now()}`, { headers: { 'X-Telegram-Init-Data': initData } });
-                if (res.status === 403 || res.status === 404) {
-                    state.touDenied = true;
-                    $('touCard').classList.add('hidden');
-                    return;
-                }
-                if (!res.ok) return;
-                const data = await res.json();
-                const key = `${state.lang}|${JSON.stringify(data)}`;
-                if (key !== state.touKey) {
-                    state.touKey = key;
-                    renderTou(data);
-                }
-            } catch (err) {
-                console.error('TOU fetch error:', err);
-            }
-        };
-
-        // ---- kem's own look: the power now and what comes next, the batteries, each day as a ribbon ----
 
         const DAY = 1440;
 
@@ -1507,10 +615,9 @@
 
         const renderNow = (data, now) => {
             const power = data.power;
-            const status = currentStatus(data);
-            const on = power ? power.state === 'on' : status.badge === 'on';
-            $('now').className = `card power-card kem-only no-anim ${on ? 'on' : 'off'}`;
-            $('nowTitle').textContent = power ? t(on ? 'powerIsOn' : 'powerIsOff') : t(status.label);
+            const on = power ? power.state === 'on' : !data.outage;
+            $('now').className = `card power-card no-anim ${on ? 'on' : 'off'}`;
+            $('nowTitle').textContent = power ? t(on ? 'powerIsOn' : 'powerIsOff') : t(data.outage ? OUTAGE_NAME[data.outage.kind] : 'powerOn');
             const tag = power && power.expected && VERDICT_TAG[power.verdict];
             showText('nowTag', tag && t(tag));
 
@@ -1542,7 +649,7 @@
                 name.append(el('span', '', t(row.name)));
                 if (row.grid_v != null) name.append(el('i', 'pack-dot'), el('span', '', `${Math.round(row.grid_v)}\u00a0${t('volt')}`));
                 const w = Math.abs(row.battery_w || 0) < IDLE_W ? 0 : row.battery_w;
-                // An en dash for the minus: kem's typeface has no minus sign.
+                // An en dash for the minus: the typeface has no minus sign.
                 const flow = `${w > 0 ? '+' : w < 0 ? '–' : ''}${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`;
                 const pack = el('div', row.stale ? 'pack stale' : 'pack');
                 pack.append(name,
@@ -1620,7 +727,7 @@
             const card = el('div', 'card'), head = el('div', 'day-head');
             const date = new Date(`${day.date}T12:00:00Z`).toLocaleDateString(state.lang === 'uk' ? 'uk-UA' : 'en-GB',
                 { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-            head.append(el('span', 'day-name', t(day.is_today ? 'touToday' : 'touTomorrow')), el('span', 'day-note', date));
+            head.append(el('span', 'day-name', t(day.is_today ? 'today' : 'tomorrow')), el('span', 'day-note', date));
             card.append(head);
             if (!day.is_today && !published(day)) {
                 card.append(el('div', 'day-note', t('notPublished')));
@@ -1677,7 +784,7 @@
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), HOME_TIMEOUT);
             try {
-                const res = await fetch(`${API_ENDPOINT}?_t=${Date.now()}`, { signal: controller.signal });
+                const res = await fetch(`${API_ENDPOINT}&_t=${Date.now()}`, { signal: controller.signal });
                 if (res.ok) return await res.json();
                 if (!RESERVE_API || !HOME_DOWN.includes(res.status)) throw new Error(`HTTP ${res.status}`);
             } catch (err) {
@@ -1700,28 +807,19 @@
                 document.documentElement.lang = state.lang;
                 updateLabels();
 
-                const kem = data.source === 'kem', now = kyivNow();
-                document.body.classList.toggle('kem', kem);
-                if (kem) {
-                    renderNow(data, now);
-                    renderPacks(data.batteries || []);
-                }
-                renderStatus(currentStatus(data), data.outage_updated, data.power);
+                const now = kyivNow();
+                renderNow(data, now);
+                renderPacks(data.batteries || []);
                 renderNotices(data);
-                renderInverter(data.inverter);
-                renderBatteries(data.batteries || []);
-                // The table is the home service's alone; the reserve has none to give.
-                if (data.inverter && !data.reserve) fetchTou();
 
-                // Rebuilt only when the schedule or the highlighted hour changes, and then without the
+                // Rebuilt only when the schedule or the minute changes, and then without the
                 // card fade-in: replacing the cards on every 10 s refresh made them jump up each time.
-                // kem's ribbon moves with the minute.
-                const daysKey = `${JSON.stringify(data.days || [])}|${kem ? `${now.minute}|${data.schedules_suspended}` : new Date().getHours()}`;
+                const daysKey = `${JSON.stringify(data.days || [])}|${now.minute}|${data.schedules_suspended}`;
                 if (daysKey !== state.daysKey) {
                     const first = state.daysKey === null;
                     const cards = (data.days || []).map(day => {
-                        const card = kem ? renderRibbonDay(day, now, data.schedules_suspended) : renderDay(day);
-                        // A known day keeps still (its changed hours flash); a new one only fades in in place.
+                        const card = renderRibbonDay(day, now, data.schedules_suspended);
+                        // A known day keeps still (its changed stretches flash); a new one only fades in in place.
                         if (!first) card.classList.add(state.datesSeen.has(day.date) ? 'no-anim' : 'fade-in');
                         return card;
                     });
@@ -1739,11 +837,7 @@
                 console.error('Fetch error:', err);
                 showToast(t('loadError'), 'error');
                 haptic('error');
-                if (state.isFirst) {
-                    $('nowTitle').textContent = t('error');
-                    $('statusRow').classList.remove('hidden');
-                    $('statusText').textContent = t('error');
-                }
+                if (state.isFirst) $('nowTitle').textContent = t('error');
             }
         };
 
@@ -1756,8 +850,6 @@
 
         const init = () => {
             applyScheme();
-            // kem's page wears its look from the first paint, before the data says whose it is.
-            document.body.classList.toggle('kem', location.hostname === 'dtek-schedule.comeodore.services');
             if (state.tg) {
                 state.tg.onEvent?.('themeChanged', applyScheme);
                 state.tg.ready();
@@ -1766,7 +858,7 @@
                 state.tg.setBackgroundColor?.('secondary_bg_color');
             }
             updateLabels();
-            $('statusText').textContent = $('nowTitle').textContent = t('loading');
+            $('nowTitle').textContent = t('loading');
             const refresh = async () => {
                 await fetchData();
                 setTimeout(refresh, state.reserve ? RESERVE_REFRESH : REFRESH_INTERVAL);

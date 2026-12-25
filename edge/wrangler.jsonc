@@ -29,7 +29,8 @@
     { "pattern": "dtek-schedule.comeodore.services/", "zone_name": "comeodore.services" },
     { "pattern": "dtek-krem-schedule.comeodore.services/", "zone_name": "comeodore.services" }
   ],
-  // The page itself, app/static/index.html, as a Text module (uploaded as edge/worker.js + app/static/index.html).
+  // The pages themselves, app/static/kem.html and krem.html, as Text modules (uploaded as edge/worker.js +
+  // app/static/kem.html + app/static/krem.html).
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
   "d1_databases": [
     {

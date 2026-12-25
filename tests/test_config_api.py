@@ -1,5 +1,7 @@
+import re
 import time
 from datetime import date
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -70,6 +72,37 @@ def test_schedule_for_explicit_source(client, monkeypatch):
     assert [s["hour"] for s in body["today"]["slots"] if s["status"] != "power_on"] == [16, 17, 18]
     assert body["days"][0]["lines"][0]["name"] == "Черга 4.1"
     assert "address" not in body
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("name, port, other", [("kem", 9999, "krem"), ("krem", 9998, "kem")])
+def test_each_port_serves_its_own_page_which_asks_for_its_own_source(client, name, port, other):
+    http = TestClient(client[0].app, base_url=f"http://testserver:{port}")
+    page = http.get("/")
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert page.headers["cache-control"].startswith("no-cache") and page.headers["x-app-version"]
+    assert page.text == (ROOT / "app" / "static" / f"{name}.html").read_text(encoding="utf-8")
+    asked = set(re.findall(r"/api/v1/[\w/]+\?source=\w+|/api/v1/\w[\w/]*(?=')|workers\.dev/page/\w+", page.text))
+    assert asked and all(re.search(rf"[=/]{name}$", url) for url in asked), asked
+
+
+def test_a_source_without_a_page_of_its_own_gets_none(monkeypatch):
+    env = {**BASE_ENV, "SOURCES": "kem,krem,dnem", "DNEM_URL": "https://www.dtek-dnem.com.ua/ua/shutdowns",
+           "DNEM_STREET": "x", "DNEM_BUILDING": "1", "DNEM_PORT": "9997", "DNEM_BOT": "lightbot"}
+    app = create_app(Service(load_settings(env), store=MemoryStore(), gateway=object()))
+    http = TestClient(app, base_url="http://testserver:9997")
+    assert http.get("/").status_code == 404
+    assert http.get("/api/v1/schedule").json()["source"] == "dnem"
+
+
+def test_the_reserve_serves_the_same_pages():
+    worker = (ROOT / "edge" / "worker.js").read_text(encoding="utf-8")
+    pages = dict(re.findall(r'import (\w+) from "\.\./app/static/(\w+)\.html";', worker))
+    assert set(pages.values()) == {p.stem for p in (ROOT / "app" / "static").glob("*.html")} == {"kem", "krem"}
+    for const, name in pages.items():
+        assert re.search(rf"^  {name}: {{\n(?:    .*\n)*?    html: {const},$", worker, re.M)
 
 
 @pytest.mark.parametrize("at, expected", [

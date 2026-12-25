@@ -123,8 +123,11 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   decisions up with what Deye recorded.
   `GET 127.0.0.1:9997/plan` shows the current plan, `/health` the loop.
 - **Mini app and API.** Each source's port serves its Telegram mini app and
-  `/api/v1/*`: kem on 9999, krem on 9998. While this service (or the lab) is
-  down, the reserve on Cloudflare serves the same page on the same address
+  `/api/v1/*`: kem on 9999, krem on 9998. The page is `app/static/<source>.html`,
+  one self-contained file a source: the two look different and share nothing, and
+  each asks for its own source (`?source=kem`) whatever port it came from. A
+  source without a page of its own has the API alone. While this service (or
+  the lab) is down, the reserve on Cloudflare serves the same page on the same address
   with the data of its own last DTEK read (edge/README.md). `app/page.py`
   builds `/api/v1/schedule` for both.
 - **Real power first, DTEK second (kem).** The kem mini app's headline is
@@ -137,14 +140,13 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   carries it (`app/power/verdict.py`); without a live sensor it is null and
   the page shows DTEK's badge alone, as before. krem keeps its badge: its
   diagram already shows the grid.
-- **kem's look.** The page is one file for both sources; kem has a look of its
-  own (`body.kem`, `renderNow`, `renderPacks`, `renderRibbonDay` in
-  `app/static/index.html`): the power now, what the schedule brings next and in
+- **kem's look** (`app/static/kem.html`: `renderNow`, `renderPacks`,
+  `renderRibbonDay`): the power now, what the schedule brings next and in
   how long (DTEK's notice instead when the power is off outside the schedule
   or there is no schedule), the batteries, and each day as two twelve-hour
   rows (one once the morning is over): power as capsules with their length
-  inside and their hours right under them, outages as a plain line. It is worked out in the
-  page, in Kyiv time, from the same `/api/v1/schedule`. krem keeps the cards.
+  inside and their hours right under them, outages as a plain line. It is
+  worked out in the page, in Kyiv time, from the same `/api/v1/schedule`.
   Its typeface is embedded in the page, as phones do not have it: `pyftsubset
   wqy-zenhei.ttc --font-number=0 --flavor=woff2 --layout-features='*'
   --unicodes=U+0020-007E,U+00A0,U+00B7,U+0400-045F,U+0490-0491,U+2013,U+2014,U+2019,U+2022,U+2026,U+2116,U+2212`

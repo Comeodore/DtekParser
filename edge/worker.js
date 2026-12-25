@@ -37,8 +37,8 @@
 // The mini apps' pages (dtek-schedule / dtek-krem-schedule.comeodore.services/, Cloudflare Tunnel to the home
 // service) are routed through here, the page alone: its requests for data go straight to the home service and cost
 // nothing here. A page goes on to the home service as before; only when that does not answer (the tunnel or the
-// service down) the same index.html comes from here, and the page, finding the home server down, asks GET
-// /page/<source> here for data dtek-brain builds from the object's last read (in D1): for kem with the Victron as
+// service down) the same page (app/static/<source>.html) comes from here, and, finding the home server down, asks
+// GET /page/<source> here for data dtek-brain builds from the object's last read (in D1): for kem with the Victron as
 // VRM has it and the building's Deye inverters, for krem the inverter diagram, with today's grid by tariff and the
 // sun forecast from the home service's last push (and the tariff hours noted here since). A page served here also
 // has the cron and the object read for it for PAGE_WANTED_MS, in case the home service is alive and only the tunnel
@@ -49,17 +49,19 @@
 // 5 minutes per source in its object (well under a second each), the VRM and Deye calls in the cron.
 
 import { DurableObject } from "cloudflare:workers";
-// Served as the mini app while the home service is away (a Text module).
-import PAGE_HTML from "../app/static/index.html";
+// Served as the mini apps while the home service is away (Text modules).
+import KEM_HTML from "../app/static/kem.html";
+import KREM_HTML from "../app/static/krem.html";
 
-// page: the host of the source's mini app, stood in for while the home service is away; victron: its page shows
-// the home's Victron; deye: the building's inverters its page shows (DEYE_BATTERIES at home), by name and serial;
-// inverter: the serial of the inverter its diagram shows (krem); power: what says whether the address has
-// power, for the messages that it is gone or back.
+// page: the host of the source's mini app, stood in for while the home service is away, and html: that page;
+// victron: its page shows the home's Victron; deye: the building's inverters its page shows (DEYE_BATTERIES at home),
+// by name and serial; inverter: the serial of the inverter its diagram shows (krem); power: what says whether
+// the address has power, for the messages that it is gone or back.
 const SOURCES = {
   kem: {
     site: "https://www.dtek-kem.com.ua",
     page: "dtek-schedule.comeodore.services",
+    html: KEM_HTML,
     victron: true,
     power: "victron",
     deye: [
@@ -70,6 +72,7 @@ const SOURCES = {
   krem: {
     site: "https://www.dtek-krem.com.ua",
     page: "dtek-krem-schedule.comeodore.services",
+    html: KREM_HTML,
     inverter: "2511090098",
     power: "inverter",
   },
@@ -1245,7 +1248,7 @@ async function pageBody(env, source, now) {
 }
 
 // A request for a mini app's page (the routes cover `/` alone): to the home service as always; while that does not
-// answer, the same page from here, which then asks GET /page/<source> for its data (app/static/index.html). Served
+// answer, the same page from here, which then asks GET /page/<source> for its data (app/static/<source>.html). Served
 // from here, the page is marked wanted, so the cron and the object read for it for PAGE_WANTED_MS (in case the home
 // service is alive and only the tunnel is down); only this marks it, so nothing on workers.dev can wake a read.
 async function standIn(request, env, source) {
@@ -1266,7 +1269,7 @@ async function standIn(request, env, source) {
   } catch (e) {
     console.warn(`${source}: page not marked: ${e}`);
   }
-  return new Response(PAGE_HTML, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
+  return new Response(SOURCES[source].html, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
 }
 
 // GET /page/<source>: the page's data, for the page served from this source's host only (CORS); held 20 s in an
