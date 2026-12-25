@@ -217,6 +217,8 @@
             white-space: nowrap;
             color: #04260f;
         }
+        /* Over the dimming, which would leave it unreadable. */
+        .ribbon-length.over { z-index: 1; color: var(--text-primary); }
         .ribbon-past { left: 0; background: var(--card-bg); opacity: 0.62; }
         .ribbon-now {
             position: absolute;
@@ -834,8 +836,8 @@
 
         const percent = half => `${half / 24 * 100}%`;
 
-        // Twelve hours of the day as one row. Numbers belong to the power alone: each capsule still to come has its
-        // length inside and its hours right under it. What is past is only dimmed, and an outage is the line between.
+        // Twelve hours of the day as one row. Numbers belong to the power alone: each capsule has its length inside and
+        // its hours right under it, also once it is over and dimmed. An outage is the line between.
         // Drawn once for a schedule; placeRow then keeps it at the present minute.
         const drawRow = (all, first) => {
             const slice = all.slice(first, first + 24), capsules = [];
@@ -875,17 +877,19 @@
 
         const JUMP = 1 / 6;     // five minutes: the mark glides over a few, and jumps after a longer absence
 
-        // The row at this minute of the day (null: not today). After noon the evening's row has all the hours.
+        // The row at this minute of the day (null: not today).
         const placeRow = (row, all, now) => {
             const toggle = (node, shown) => node.classList.toggle('hidden', !shown);
             // The first capsule that is not over: what the reader is after.
             const next = now === null ? -1 : all.findIndex((power, i) => power && (i + 1) * 30 > now);
-            const afternoon = now !== null && now >= DAY / 2;
             row.capsules.forEach(({ a, b, speaks, length, label }) => {
-                const shown = (afternoon ? row.first > 0 : speaks) && (now === null || b * 30 > now);
+                const over = now !== null && b * 30 <= now, going = now !== null && a * 30 <= now && !over;
+                // A stretch still going on after noon has its hours where the mark is, in the evening's row.
+                const shown = going && a < 24 && now >= DAY / 2 ? row.first > 0 : speaks;
                 toggle(label, shown);
                 // The present stretch keeps its hours; its length would read as what is left, which the first card says.
-                toggle(length, shown && (now === null || a * 30 > now));
+                toggle(length, shown && !going);
+                length.classList.toggle('over', over);
                 label.classList.toggle('soon', a <= next && next < b);
             });
             const anyHours = row.capsules.some(c => !c.label.classList.contains('hidden'));
