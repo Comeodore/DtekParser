@@ -125,8 +125,7 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
 - **Mini app and API.** Each source's port serves its Telegram mini app and
   `/api/v1/*`: kem on 9999, krem on 9998. Every port also serves each page by its
   source's name, so both are at one public address, `https://schedule.comeodore.services/kem`
-  and `/krem` (tunnel to 9999); `dtek-schedule.` (kem) and `dtek-krem-schedule.` (krem) keep
-  working. The page is `app/static/<source>.html`,
+  and `/krem` (tunnel to 9999). The page is `app/static/<source>.html`,
   one self-contained file a source: the two look different and share nothing, and
   each asks for its own source (`?source=kem`) whatever port it came from. A
   source without a page of its own has the API alone. While this service (or

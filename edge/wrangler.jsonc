@@ -22,14 +22,12 @@
   "durable_objects": { "bindings": [{ "name": "WATCHER", "class_name": "Watcher" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Watcher"] }],
   "services": [{ "binding": "BRAIN", "service": "dtek-brain" }],
-  // The mini apps' pages, `/<source>` or `/` alone (their data goes straight to the home service): passed on to the home service,
+  // The mini apps' pages, `/<source>` alone (their data goes straight to the home service): passed on to the home service,
   // stood in for while it does not answer (worker.js standIn). They fail open (request_limit_fail_open, set in the
   // dashboard or the API): past the daily Workers limit they go straight to the tunnel.
   "routes": [
     { "pattern": "schedule.comeodore.services/kem", "zone_name": "comeodore.services" },
-    { "pattern": "schedule.comeodore.services/krem", "zone_name": "comeodore.services" },
-    { "pattern": "dtek-schedule.comeodore.services/", "zone_name": "comeodore.services" },
-    { "pattern": "dtek-krem-schedule.comeodore.services/", "zone_name": "comeodore.services" }
+    { "pattern": "schedule.comeodore.services/krem", "zone_name": "comeodore.services" }
   ],
   // The pages themselves, app/static/kem.html and krem.html, as Text modules (uploaded as edge/worker.js +
   // app/static/kem.html + app/static/krem.html).

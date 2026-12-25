@@ -34,12 +34,11 @@
 // MODE=test runs the reserve always, from a baseline of its own, and sends only to TEST_CHAT_ID, marked, without
 // taking the turn from the home service; any other MODE only reads while the home service is away.
 //
-// The mini apps' pages (schedule.comeodore.services/<source>, and the older dtek-schedule /
-// dtek-krem-schedule.comeodore.services/; Cloudflare Tunnel to the home service) are routed through here, the page
-// alone: its requests for data go straight to the home service and cost nothing here. A page goes on to the home
-// service as before; only when that does not answer (the tunnel or the service down) the same page
-// (app/static/<source>.html) comes from here, and, finding the home server down, asks GET /page/<source> here for
-// data dtek-brain builds from the object's last read (in D1): for kem with the Victron as VRM has it and the
+// The mini apps' pages (schedule.comeodore.services/<source>, Cloudflare Tunnel to the home service) are routed
+// through here, the page alone: its requests for data go straight to the home service and cost nothing here. A page
+// goes on to the home service as before; only when that does not answer (the tunnel or the service down) the same
+// page (app/static/<source>.html) comes from here, and, finding the home server down, asks GET /page/<source> here
+// for data dtek-brain builds from the object's last read (in D1): for kem with the Victron as VRM has it and the
 // building's Deye inverters, for krem the inverter diagram, with today's grid by tariff and the sun forecast from
 // the home service's last push (and the tariff hours noted here since). A page served here also has the cron and
 // the object read for it for PAGE_WANTED_MS, in case the home service is alive and only the tunnel is down.
@@ -53,14 +52,13 @@ import { DurableObject } from "cloudflare:workers";
 import KEM_HTML from "../app/static/kem.html";
 import KREM_HTML from "../app/static/krem.html";
 
-// page: the source's own host for its mini app (it is at PAGES_HOST/<source> too), stood in for while the home
-// service is away, and html: that page; victron: its page shows the home's Victron; deye: the building's inverters
-// its page shows (DEYE_BATTERIES at home), by name and serial; inverter: the serial of the inverter its diagram
-// shows (krem); power: what says whether the address has power, for the messages that it is gone or back.
+// html: the source's mini app, stood in for while the home service is away; victron: its page shows the home's
+// Victron; deye: the building's inverters its page shows (DEYE_BATTERIES at home), by name and serial; inverter:
+// the serial of the inverter its diagram shows (krem); power: what says whether the address has power, for
+// the messages that it is gone or back.
 const SOURCES = {
   kem: {
     site: "https://www.dtek-kem.com.ua",
-    page: "dtek-schedule.comeodore.services",
     html: KEM_HTML,
     victron: true,
     power: "victron",
@@ -71,7 +69,6 @@ const SOURCES = {
   },
   krem: {
     site: "https://www.dtek-krem.com.ua",
-    page: "dtek-krem-schedule.comeodore.services",
     html: KREM_HTML,
     inverter: "2511090098",
     power: "inverter",
@@ -85,14 +82,11 @@ const deyeDevices = (source) => [
 const ALL_DEYE = Object.keys(SOURCES).flatMap(deyeDevices);
 // Its push carries the home service's Deye token (with DEYE_BATTERIES_SOURCE's baseline).
 const DEYE_HOLDER = "kem";
-const PAGES = Object.fromEntries(
-  Object.entries(SOURCES).filter(([, s]) => s.page).map(([name, s]) => [s.page, name]),
-);
-// The host all the mini apps share, each at /<source>.
+// The host of the mini apps, each at /<source>.
 const PAGES_HOST = "schedule.comeodore.services";
 // The source whose page a request is for; undefined when it is for none.
 const pageSource = ({ hostname, pathname }) =>
-  hostname === PAGES_HOST ? Object.keys(SOURCES).find((name) => SOURCES[name].page && pathname === `/${name}`) : PAGES[hostname];
+  hostname === PAGES_HOST ? Object.keys(SOURCES).find((name) => pathname === `/${name}`) : undefined;
 const WATCHED = ["kem", "krem"];
 // What Cloudflare answers for a tunnel or origin that is down: 530 is error 1033, no tunnel connected.
 const ORIGIN_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
@@ -1252,8 +1246,8 @@ async function pageBody(env, source, now) {
   );
 }
 
-// A request for a mini app's page (the routes cover `/`, or `/<source>` on PAGES_HOST, alone): to the home service
-// as always; while that does not answer, the same page from here, which then asks GET /page/<source> for its data
+// A request for a mini app's page (the routes cover `/<source>` alone): to the home service as always; while that
+// does not answer, the same page from here, which then asks GET /page/<source> for its data
 // (app/static/<source>.html). Served from here, the page is marked wanted, so the cron and the object read for it
 // for PAGE_WANTED_MS (in case the home service is alive and only the tunnel is down); only this marks it, so
 // nothing on workers.dev can wake a read.
@@ -1263,8 +1257,7 @@ async function standIn(request, env, source) {
     origin = await within(ORIGIN_TIMEOUT_MS, (signal) => fetch(request, { signal }));
   } catch {}
   if (origin && !ORIGIN_DOWN.has(origin.status)) return origin;
-  const { pathname } = new URL(request.url);
-  if (request.method !== "GET" || !["/", `/${source}`].includes(pathname)) return origin || new Response("dtek-service is away", { status: 503, headers: NO_CACHE });
+  if (request.method !== "GET") return origin || new Response("dtek-service is away", { status: 503, headers: NO_CACHE });
   await origin?.body?.cancel();
   try {
     const now = Date.now();
@@ -1278,11 +1271,10 @@ async function standIn(request, env, source) {
   return new Response(SOURCES[source].html, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
 }
 
-// GET /page/<source>: the page's data, for the page on this source's hosts only (CORS); held 20 s in an isolate.
-// 503 before the first good read.
-async function pageData(env, source, origin) {
-  const hosts = [SOURCES[source].page, PAGES_HOST].map((host) => `https://${host}`);
-  const cors = { "access-control-allow-origin": hosts.includes(origin) ? origin : hosts[0], vary: "origin" };
+// GET /page/<source>: the page's data, for the pages on PAGES_HOST only (CORS); held 20 s in an isolate. 503 before
+// the first good read.
+async function pageData(env, source) {
+  const cors = { "access-control-allow-origin": `https://${PAGES_HOST}` };
   const held = PAGE_HELD.get(source);
   let body = held && Date.now() - held.at < PAGE_CACHE_MS ? held.body : null;
   try {
@@ -1434,7 +1426,7 @@ export default {
     const page = pageSource(url);
     if (page) return standIn(request, env, page);
     const data = url.pathname.match(/^\/page\/([a-z]+)$/);
-    if (request.method === "GET" && data && SOURCES[data[1]]?.page) return pageData(env, data[1], request.headers.get("origin"));
+    if (request.method === "GET" && data && SOURCES[data[1]]?.html) return pageData(env, data[1]);
     const match = url.pathname.match(/^\/(home|claim|status|test)\/([a-z]+)$/);
     if (request.method !== "POST" || !match || !SOURCES[match[2]]) return new Response("not found", { status: 404 });
     if (!authorized(request, env)) return new Response("unauthorized", { status: 401 });
