@@ -39,7 +39,7 @@ the home service has gone quiet.
   last good push is 5 minutes old, or the reserve has the turn, or a stand-in page was asked for in
   the last 10 minutes) and none is at it (`kv.reader`), and it watches the power (below). A source
   never heard from (no `home` row) is not taken for one away.
-- **The reserve takes over DTEK's news.** With `MODE=live`, the object brought a read of a source
+- **The reserve takes over DTEK's news.** With `MODE=live` (or `test`), the object brought a read of a source
   whose last good push is 5 minutes old (`LEASE_MIN`) takes it over on that read: from then on every read goes
   through `dtek-brain`, starting from the last pushed baseline, and the texts go to the same chats
   through the same bot. `dtek-brain` (brain.py, a Python Worker on a service binding) runs the
@@ -129,10 +129,12 @@ and would rather repeat a message than lose one. A duplicate is possible only wh
 service is alive and can message Telegram but cannot reach `workers.dev` for 5 minutes (for the
 power: when its internet is down that long, so that its own messages go out only once it is back).
 
-`MODE=test` runs the reserve on every read regardless of the home service, from a baseline of
-its own, and sends only to `TEST_CHAT_ID`, marked "🧪 reserve". `POST /test/<source>` with
-`{"forget": "days" | "outage" | "shown" | "all"}` makes it forget what the home service has seen
-(or the schedules it showed), so the reader's next read reports the current state as news. `POST /status/<source>` shows the last
+`MODE=test` does all that `MODE=live` does and tries the reading out besides (since 25.12.2026;
+before, it sent nothing to the chats at all): DTEK is read all the time, and while the home service
+is in charge the reads go through dtek-brain from a baseline of their own (the shadow) and the news
+only to `TEST_CHAT_ID`, marked "🧪 reserve". The power is not tried out so.
+`POST /test/<source>` with `{"forget": "days" | "outage" | "shown" | "all"}` makes the shadow begin
+anew from the home service's baseline and forget what that has seen (or the schedules it showed), so the reader's next read reports the current state as news. `POST /status/<source>` shows the last
 push (age, chats, language, power), the reserve's turn, the outbox, the object's alarm and the power as
 watched here; it wakes the object, so it is for checks only; all endpoints take
 `Authorization: Bearer <EDGE_KEY>`, the key in the home `.env`. Tested on 02.11.2026: both bots
@@ -298,7 +300,7 @@ a reader at work is told to stop, and nothing queued is sent. Remove the variabl
 To stop only the messages, set `MODE` to `off`: the worker keeps taking the pushes and reading while
 the home service is away, but never takes a source over or watches the power (claims then always
 answer that it did not). Removing `EDGE_URL`
-and `EDGE_KEY` from the home `.env` stops the pushes; the worker, with `MODE=live`, would then
+and `EDGE_KEY` from the home `.env` stops the pushes; the worker, unless `MODE` is `off`, would then
 take both sources over after 5 minutes, so set `MODE=off` first.
 
 To remove everything, delete the Workers `dtek-edge` (with its Durable Object namespace) and

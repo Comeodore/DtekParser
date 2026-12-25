@@ -17,8 +17,8 @@
 // - the mini app pages it stands in for are built from D1 too, never from an object.
 //
 // The turns with the home service (its side is app/edge.py):
-// - DTEK's news (schedules, outage notices). With MODE=live, once a source's last good push is LEASE_MIN old the
-//   cron starts the reader, which reads DTEK every 5 minutes from then on; the source's object (`Watcher`) takes the
+// - DTEK's news (schedules, outage notices). With MODE=live or test, once a source's last good push is LEASE_MIN old
+//   the cron starts the reader, which reads DTEK every 5 minutes from then on; the source's object (`Watcher`) takes the
 //   source over with the first read it is brought and sends each through dtek-brain (the home service's own detector
 //   and texts, brain.py) from the last pushed baseline, to the same chats through the same bot. A home service that
 //   is back claims the source (POST /claim/<source>) before it detects anything and gets the baseline the reserve
@@ -32,8 +32,9 @@
 //   the last call), going on from the state the home service last pushed. A change is judged and worded by
 //   dtek-brain as at home (`power`) and queued in the source's object, which sends it. A home service that starts
 //   claims the power back first (POST /claim/<source> with {power: true}) and goes on from the state left here.
-// MODE=test runs the reserve always, from a baseline of its own, and sends only to TEST_CHAT_ID, marked, without
-// taking the turn from the home service; any other MODE only reads while the home service is away.
+// MODE=test does all that MODE=live does, and tries the reserve's reading out besides: DTEK is read all the time, and
+// while the home service is in charge the reads go through dtek-brain from a baseline of their own (the shadow) and
+// the news to TEST_CHAT_ID alone, marked. Any other MODE only reads while the home service is away.
 //
 // The mini apps' pages (schedule.comeodore.services/<source>, Cloudflare Tunnel to the home service) are routed
 // through here, the page alone: its requests for data go straight to the home service and cost nothing here. A page
@@ -441,7 +442,7 @@ export class Watcher extends DurableObject {
   // detect. If the reserve took the source over meanwhile, it hands over the baseline it went on with, and the home
   // service is in charge again.
   async claim(source) {
-    const reserve = this.mode() === "live" ? await this.ctx.storage.get("reserve") : null;
+    const reserve = this.mode() !== "off" ? await this.ctx.storage.get("reserve") : null;
     if (!reserve) return { baseline: null };
     const now = Date.now();
     // Should the home service fail again before its next push, the reserve goes on from here, not from older.
@@ -504,8 +505,8 @@ export class Watcher extends DurableObject {
     };
   }
 
-  // POST /test/<source>, MODE=test only: the shadow reserve forgets what the home service has seen ("days",
-  // "outage" or "all") or the schedules it showed ("shown", also in "all"), so the reader's next read
+  // POST /test/<source>, MODE=test only: the shadow begins anew from the home service's baseline, and
+  // forgets what the home service has seen ("days", "outage" or "all") or the schedules it showed ("shown", also in "all"), so the reader's next read
   // reports it to TEST_CHAT_ID as news.
   async test(source, body) {
     if (this.mode() !== "test") return { error: "MODE is not test" };
@@ -514,8 +515,8 @@ export class Watcher extends DurableObject {
     const baseline = structuredClone(home.body.baseline);
     if (body.forget === "days" || body.forget === "all") Object.assign(baseline, { days: [], absent: {} });
     if (body.forget === "outage" || body.forget === "all") Object.assign(baseline, { outage: null, clear_streak: 0 });
-    if (body.forget === "shown" || body.forget === "all") await this.ctx.storage.delete("shadow_shown");
-    await this.ctx.storage.put({ source, shadow: { since: Date.now(), baseline, queued: 0 } });
+    const shown = body.forget === "shown" || body.forget === "all" ? [] : home.body.baseline.days || [];
+    await this.ctx.storage.put({ source, shadow: { since: Date.now(), baseline, queued: 0 }, shadow_shown: shown });
     return { ok: true, forgot: body.forget || "nothing" };
   }
 
@@ -584,14 +585,13 @@ export class Watcher extends DurableObject {
     await this.wakeToSend();
   }
 
-  // The reserve's part of a good read: nothing while the home service is in charge; otherwise the read goes
-  // through dtek-brain and its texts into the outbox. No claim gets in between, so a home service that comes back
+  // The reserve's part of a good read: nothing while the home service is in charge, or, with MODE=test, only the
+  // shadow's news to TEST_CHAT_ID; otherwise the read goes through dtek-brain and its texts into the outbox. No claim gets in between, so a home service that comes back
   // sees the baseline of exactly what was queued. Returns what the run logs.
   async turn(source, { house, house_ts, fact, names, at: now }) {
     const { building } = address(this.env, source);
     const mode = this.mode();
     if (mode === "off") return { mode };
-    if (mode === "test" && !this.env.TEST_CHAT_ID) return { mode, error: "TEST_CHAT_ID is not set" };
     return this.ctx.blockConcurrencyWhile(async () => {
       try {
         const { home, edge } = await rowsFor(this.env, source);
@@ -599,7 +599,8 @@ export class Watcher extends DurableObject {
         if (!push.baseline) return { mode: "no push" };
         const homeAge = home.at ? Math.round((now - home.at) / 1000) : null;
         const got = await this.ctx.storage.get(["reserve", "shadow", "outbox", ...Object.values(SHOWN)]);
-        if (mode === "live" && homeAge !== null && homeAge < LEASE_MIN * 60) {
+        const homeInCharge = homeAge !== null && homeAge < LEASE_MIN * 60;
+        if (homeInCharge) {
           // It pushed without claiming (it could not reach here): from now on it is in charge again, from its own
           // baseline.
           if (got.get("reserve")) {
@@ -607,9 +608,12 @@ export class Watcher extends DurableObject {
             await this.ctx.storage.delete("reserve");
             console.warn(`${source}: the home service pushed without claiming; the reserve stops`);
           }
-          return { mode: "home", home_age: homeAge };
+          if (mode !== "test" || !this.env.TEST_CHAT_ID) return { mode: "home", home_age: homeAge };
+        } else if (got.get("shadow")) {
+          // It begins anew from the home service's baseline afterwards, not with what the reserve reports now.
+          await this.ctx.storage.delete("shadow");
         }
-        const key = mode === "live" ? "reserve" : "shadow";
+        const key = homeInCharge ? "shadow" : "reserve";
         const state = got.get(key);
         // A turn begins where the home service left the chats: they have seen its baseline's days (in its messages
         // and its mini app), so only what differs from them is sent, not today's schedule once more on every
@@ -645,8 +649,8 @@ export class Watcher extends DurableObject {
             }),
           ),
         );
-        const chats = mode === "live" ? push.chat_ids || [] : [this.env.TEST_CHAT_ID];
-        const texts = mode === "live" ? reply.texts : reply.texts.map((text) => `🧪 <i>${source}, reserve</i>\n\n${text}`);
+        const chats = homeInCharge ? [this.env.TEST_CHAT_ID] : push.chat_ids || [];
+        const texts = !homeInCharge ? reply.texts : reply.texts.map((text) => `🧪 <i>${source}, reserve</i>\n\n${text}`);
         const outbox = got.get("outbox") || [];
         for (const text of texts) {
           for (const chat of chats) outbox.push({ chat: String(chat), text, expires: now + MESSAGE_TTL_MIN * 60 * 1000, attempts: 0 });
@@ -930,8 +934,8 @@ function inverterPower(deye, source, now) {
 
 // --- The power while the home service is away (from the cron) ---
 
-// Each minute: for every source the home service has not been heard from for the lease (with MODE=live; every
-// source with MODE=test), the power at its address, judged against the state it is watched from; a change goes to
+// Each minute: for every source the home service has not been heard from for the lease (unless MODE is off), the
+// power at its address, judged against the state it is watched from; a change goes to
 // dtek-brain and its message to the source's object. A page served lately has the Victron and Deye read for it too.
 async function watchPower(env, now, homes, edges, kv) {
   const mode = modeOf(env);
@@ -940,7 +944,7 @@ async function watchPower(env, now, homes, edges, kv) {
   for (const source of WATCHED) {
     // Never heard from at all: not away, just not known (see readsWanted).
     const heard = homes[source]?.alive_at;
-    watch[source] = mode === "test" || (mode === "live" && Boolean(heard) && now - heard >= LEASE_MS);
+    watch[source] = mode !== "off" && Boolean(heard) && now - heard >= LEASE_MS;
     wanted[source] = pageWanted(edges[source], now);
   }
   const writes = [];
@@ -1009,12 +1013,9 @@ async function judgePower(env, source, home, edge, observed, now, writes) {
   const reply = JSON.parse(
     await env.BRAIN.power(JSON.stringify({ source, now, lang: push.lang || "uk", building, groups: push.groups || [], ...context, state, observed })),
   );
-  const test = modeOf(env) === "test";
-  const chats = test ? (env.TEST_CHAT_ID ? [env.TEST_CHAT_ID] : []) : push.chat_ids || [];
   const items = [];
   for (const text of reply.texts) {
-    const marked = test ? `🧪 <i>${source}, reserve</i>\n\n${text}` : text;
-    for (const chat of chats) items.push({ chat: String(chat), text: marked, expires: now + POWER_TTL_MIN * 60 * 1000, attempts: 0 });
+    for (const chat of push.chat_ids || []) items.push({ chat: String(chat), text, expires: now + POWER_TTL_MIN * 60 * 1000, attempts: 0 });
   }
   // Queued before the state is kept: rather repeated next minute than lost.
   if (items.length) await watcher(env, source).enqueue(source, items);
@@ -1229,7 +1230,7 @@ async function claimTurn(env, source, body, now) {
     return { power: left, since: edge.power_from || null };
   }
   const near = !home?.at || now - home.at >= LEASE_MS - CLAIM_MARGIN_MS;
-  if (modeOf(env) !== "live" || (!edge.since && !near)) return { baseline: null };
+  if (modeOf(env) === "off" || (!edge.since && !near)) return { baseline: null };
   return watcher(env, source).claim(source);
 }
 

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/dtek-read.yml, edge/reader.py, app/dtek/client.py]
+    paths: [.github/workflows/dtek-read.yml, edge/reader.py, edge/worker.js, app/dtek/client.py]
 permissions:
   contents: read
   id-token: write
