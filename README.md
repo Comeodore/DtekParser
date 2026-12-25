@@ -68,8 +68,9 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   notices.
 - **Batteries (kem).** The kem mini app shows three batteries: Home (Victron,
   live from the same Home Assistant subscription as the power monitor, with
-  the grid's voltage next to its name while the inverter sees the grid; to
-  the watt, and every 2 s while the page is open, from `/api/v1/home`) and
+  the grid's voltage next to its name while the inverter sees the grid, and
+  what the whole home takes, to the watt; asked every 2 s while the page is
+  open, from `/api/v1/home`) and
   the building's Elevator and Water Deye inverters, read in the very same
   Deye call as the krem one (`DEYE_BATTERIES`), so they cost no extra quota.
 - **Battery plan (krem), a container of its own: `deye-reserve`.** It works

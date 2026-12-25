@@ -115,8 +115,8 @@ def create_app(service: Service) -> FastAPI:
 
     @app.get("/api/v1/home")
     async def home(request: Request, source: Optional[str] = Query(None)):
-        """The home battery alone, as in the schedule's `batteries`: Home Assistant has new numbers every 2 s, and the
-        open mini app asks for them as often."""
+        """The home alone, as in the schedule's `batteries`: Home Assistant has new numbers every second or two, and
+        the open mini app asks for them every 2 s."""
         power = service.power
         row = power.battery_payload() if power is not None and power.source == resolve(request, source).name else None
         if row is None:

@@ -117,7 +117,7 @@ def power_now(victron: Optional[dict], deye: Optional[dict], now: datetime) -> t
     """The power really there and the batteries row, from what the worker read for the page.
 
     victron: the worker's last VRM read of the home's Victron: grid (true, false or null), grid_since, grid_at,
-    soc, battery_w (positive while charging), battery_at; times in ms.
+    soc, battery_w (positive while charging), load_w (what the home takes), battery_at; times in ms.
     deye: the inverters from Deye Cloud: `items` (device/latest's deviceDataList), `batteries` ([name, serial] in
     DEYE_BATTERIES' order) and `min_grid_voltage`.
     As at home: the Victron's grid first, else the inverters' when every fresh one agrees (no since then)."""
@@ -129,7 +129,7 @@ def power_now(victron: Optional[dict], deye: Optional[dict], now: datetime) -> t
         battery_at = _at(victron.get("battery_at"))
         if victron.get("soc") is not None and battery_at is not None:
             rows.append({"name": "home", "soc": victron["soc"], "battery_w": victron.get("battery_w"),
-                         "stale": now - battery_at > BATTERY_FRESH})
+                         "load_w": victron.get("load_w"), "stale": now - battery_at > BATTERY_FRESH})
     readings = deye_readings(deye)
     grids = set()
     for name, sn in (deye or {}).get("batteries") or []:

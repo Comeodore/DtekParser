@@ -71,6 +71,7 @@ class PowerMonitor:
         # For the mini app's batteries row; HA pushes every change, so these are live.
         self.battery_soc: Optional[float] = None
         self.battery_w: Optional[float] = None
+        self.load_w: Optional[float] = None
         # The AC input's last reading; None while HA is away, as it may have changed meanwhile.
         self.voltage: Optional[float] = None
         self.connected = False
@@ -113,7 +114,7 @@ class PowerMonitor:
         return EnergyReading(state.status is PowerStatus.ON, self.voltage, now)
 
     def reserve_victron(self, now: datetime) -> Optional[dict]:
-        """The Victron as the reserve keeps it from VRM (kv `victron`: grid, grid_since, grid_at, soc, battery_w,
+        """The Victron as the reserve keeps it from VRM (kv `victron`: grid, grid_since, grid_at, soc, battery_w, load_w,
         battery_at; times in ms), from Home Assistant now, pushed so the reserve's stand-in page shows the newest of
         both. None while HA is away: what it last said may be old."""
         if not self.connected:
@@ -125,14 +126,14 @@ class PowerMonitor:
             body.update(grid=actual.on, grid_since=int(actual.since.timestamp() * 1000) if actual.since else None,
                         grid_at=at)
         if self.battery_soc is not None:
-            body.update(soc=self.battery_soc, battery_w=self.battery_w, battery_at=at)
+            body.update(soc=self.battery_soc, battery_w=self.battery_w, load_w=self.load_w, battery_at=at)
         return body
 
     def battery_payload(self) -> Optional[dict]:
         if self.battery_soc is None:
             return None
-        return {"name": "home", "soc": self.battery_soc, "battery_w": self.battery_w, "grid_v": self.grid_voltage(),
-                "stale": not self.connected}
+        return {"name": "home", "soc": self.battery_soc, "battery_w": self.battery_w, "load_w": self.load_w,
+                "grid_v": self.grid_voltage(), "stale": not self.connected}
 
     def grid_voltage(self) -> Optional[float]:
         """The AC input's voltage while the inverter sees the grid; None in an outage and while HA is away."""
@@ -181,7 +182,7 @@ class PowerMonitor:
                     "id": SUBSCRIPTION_ID,
                     "type": "subscribe_entities",
                     "entity_ids": [self._config.voltage_entity, self._config.battery_entity,
-                                   self._config.battery_power_entity]
+                                   self._config.battery_power_entity, self._config.load_entity]
                                   + ([self._config.input_source_entity] if self._config.input_source_entity else []),
                 })
                 self.connected = True
@@ -217,8 +218,8 @@ class PowerMonitor:
         changed = event.get("c") or {}
         # Battery first, so a transition in the same message reports the current level; the input source before the
         # voltage, so a snapshot's 0 V is judged by the input it came with.
-        entities = (self._config.battery_entity, self._config.battery_power_entity, self._config.input_source_entity,
-                    self._config.voltage_entity)
+        entities = (self._config.battery_entity, self._config.battery_power_entity, self._config.load_entity,
+                    self._config.input_source_entity, self._config.voltage_entity)
         for entity in filter(None, entities):
             if entity in added:
                 state = added[entity]
@@ -235,6 +236,9 @@ class PowerMonitor:
             return
         if entity == self._config.battery_power_entity:
             self.battery_w = parse_number(value)
+            return
+        if entity == self._config.load_entity:
+            self.load_w = parse_number(value)
             return
         if entity == self._config.input_source_entity:
             self._input_source = value if isinstance(value, str) else None

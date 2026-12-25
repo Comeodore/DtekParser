@@ -313,7 +313,7 @@
         // No answer from either of them for this long: a failure, so that the next question can be asked.
         const GIVE_UP = 20000;
         const REFRESH_INTERVAL = 10000;
-        // The home battery alone, between two answers of the above: the Victron has new numbers every 2 s.
+        // Home alone, between two answers of the above: the Victron has new numbers every second or two.
         const HOME_ENDPOINT = '/api/v1/home?source=kem';
         const HOME_INTERVAL = 2000;
         // While the reserve on Cloudflare answers (`reserve`), once a minute: its data changes no faster (DTEK
@@ -809,12 +809,14 @@
 
             put(soc, row.soc == null ? '–' : `${Math.round(row.soc)}%`);
             soc.classList.toggle('low', row.soc != null && row.soc <= 20);
-            const exact = Math.round(row.battery_w || 0), w = Math.abs(exact) < IDLE_W ? 0 : exact;
-            // Home to the watt, as the Victron has it; the building's to 0.1 kW. An en dash for the minus: the typeface
-            // has no minus sign.
-            const home = row.name === 'home', shown = home ? exact : w;
-            const amount = home ? `${Math.abs(exact)}\u00a0${t('watt')}` : `${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`;
-            put(flow, `${shown > 0 ? '+' : shown < 0 ? '–' : ''}${amount}`);
+            if (row.name === 'home') {
+                // What the whole home takes, to the watt, from the grid or the battery alike: no sign and no colour.
+                put(flow, row.load_w == null ? '–' : `${Math.round(row.load_w)}\u00a0${t('watt')}`);
+                return;
+            }
+            const w = Math.abs(row.battery_w || 0) < IDLE_W ? 0 : row.battery_w;
+            // An en dash for the minus: the typeface has no minus sign.
+            put(flow, `${w > 0 ? '+' : w < 0 ? '–' : ''}${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`);
             // The colour belongs to the number: both change at once, and only the opacity softens it.
             const cls = w > 0 ? 'pack-flow in' : w < 0 ? 'pack-flow out' : 'pack-flow';
             if (flow.className !== cls) {

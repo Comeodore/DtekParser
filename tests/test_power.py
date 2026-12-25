@@ -90,13 +90,17 @@ async def test_unavailable_sensor_is_ignored(monitor):
 async def test_home_battery_follows_ha(monitor):
     mon, store, _ = monitor
     await mon.restore()
-    soc, power = mon._config.battery_entity, mon._config.battery_power_entity
+    soc, power, load = mon._config.battery_entity, mon._config.battery_power_entity, mon._config.load_entity
     assert mon.battery_payload() is None
     await mon._handle({"id": 1, "type": "event", "event": {"a": {
-        soc: {"s": "86.0", "lc": 1.0}, power: {"s": "1026.0", "lc": 1.0},
+        soc: {"s": "86.0", "lc": 1.0}, power: {"s": "1026.0", "lc": 1.0}, load: {"s": "655.0", "lc": 1.0},
     }}})
     mon.connected = True
-    assert mon.battery_payload() == {"name": "home", "soc": 86.0, "battery_w": 1026.0, "grid_v": None, "stale": False}
+    assert mon.battery_payload() == {"name": "home", "soc": 86.0, "battery_w": 1026.0, "load_w": 655.0,
+                                     "grid_v": None, "stale": False}
+    assert mon.reserve_victron(kyiv(2026, 10, 1, 12))["load_w"] == 655.0
+    await mon._handle({"id": 1, "type": "event", "event": {"c": {load: {"+": {"s": "unavailable"}}}}})
+    assert mon.battery_payload()["load_w"] is None
     await mon._handle({"id": 1, "type": "event", "event": {"c": {power: {"+": {"s": "-2767.0"}}}}})
     mon.connected = False
     assert mon.battery_payload()["battery_w"] == -2767.0 and mon.battery_payload()["stale"]
@@ -262,4 +266,4 @@ async def test_the_reserve_gets_the_victron_from_ha_while_it_is_connected(monito
     mon.connected = True
     at = int(now.timestamp() * 1000)
     assert mon.reserve_victron(now) == {"grid": False, "grid_since": int(kyiv(2026, 10, 1, 19, 2).timestamp() * 1000),
-                                        "grid_at": at, "soc": 71.5, "battery_w": -420.0, "battery_at": at}
+                                        "grid_at": at, "soc": 71.5, "battery_w": -420.0, "load_w": None, "battery_at": at}

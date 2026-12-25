@@ -746,6 +746,15 @@ const VRM_SOC = "144";
 const VRM_BATTERY_W = "243";
 const AC_INPUTS = new Set([0, 1, 2, 3, 240]);
 
+// The attributes VRM has of the installation whose path holds `text`, as [id, path, value]: where to find an id for the
+// above (POST /status/kem {"vrm": text}).
+async function vrmAttributes(env, text) {
+  const { records } = await vrmGet(env, `/installations/${env.VRM_SITE_ID}/diagnostics?count=1000`);
+  return records
+    .filter((r) => String(r.dbusPath).includes(text))
+    .map((r) => [r.idDataAttribute, `${r.dbusServiceType}${r.dbusPath}`, r.rawValue]);
+}
+
 // The newest point of each attribute; a grid value that is none of AC_INPUTS (one averaged over a change) is passed
 // over. grid: true, false, or null when there is no point.
 export function readGraph(data) {
@@ -1038,6 +1047,7 @@ export function newerVictron(own, pushed) {
     grid_at: grid?.grid_at ?? null,
     soc: battery?.soc ?? null,
     battery_w: battery?.battery_w ?? null,
+    load_w: battery?.load_w ?? null,
     battery_at: battery?.battery_at ?? null,
   };
 }
@@ -1305,6 +1315,7 @@ export default {
       action === "home" ? await homePush(env, source, body, now)
       : action === "claim" ? await claimSource(env, source, body, now)
       : action === "test" ? await watcher(env, source).test(source, body)
+      : body.vrm ? await vrmAttributes(env, String(body.vrm))
       : await watcher(env, source).status(source);
     return Response.json(result);
   },

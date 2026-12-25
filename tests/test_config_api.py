@@ -78,8 +78,10 @@ def test_the_home_battery_alone_for_its_own_source(client):
     http, service = client
     assert http.get("/api/v1/home?source=kem").status_code == 404     # nothing heard from it yet
     service.power.battery_soc, service.power.battery_w, service.power.connected = 86.0, -673.0, True
+    service.power.load_w = 655.0
     answer = http.get("/api/v1/home?source=kem")
-    assert answer.json() == {"name": "home", "soc": 86.0, "battery_w": -673.0, "grid_v": None, "stale": False}
+    assert answer.json() == {"name": "home", "soc": 86.0, "battery_w": -673.0, "load_w": 655.0,
+                             "grid_v": None, "stale": False}
     assert answer.json() == http.get("/api/v1/schedule?source=kem").json()["batteries"][0]
     assert answer.headers["cache-control"].startswith("no-cache")
     assert http.get("/api/v1/home?source=krem").status_code == 404

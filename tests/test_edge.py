@@ -298,7 +298,7 @@ def test_reserve_page_shows_the_last_read_and_the_victron():
     site.fact = fact("01.10.2026 06:50", {DAY_OCT1: {"GPV4.1": hours(19, 20)}, DAY_OCT2: {"GPV4.1": hours(8)}})
     now = kyiv(2026, 10, 1, 19, 30)
     victron = {"grid": False, "grid_since": ms(kyiv(2026, 10, 1, 19, 2)), "grid_at": ms(now) - 40_000,
-               "soc": 71.5, "battery_w": -420, "battery_at": ms(now) - 40_000}
+               "soc": 71.5, "battery_w": -420, "load_w": 405, "battery_at": ms(now) - 40_000}
     page = reserve_page(site, now, read_at=kyiv(2026, 10, 1, 19, 27), victron=victron)
     assert page["reserve"] is True and page["healthy"] is True and page["source"] == "kem"
     assert page["updated_at"].startswith("2026-10-01T19:27")
@@ -306,7 +306,7 @@ def test_reserve_page_shows_the_last_read_and_the_victron():
     assert page["scheduled_status"]["state"] == "off"
     assert (page["power"]["state"], page["power"]["since"], page["power"]["source"]) == ("off", "19:02", "vrm")
     assert page["power"]["expected"]["state"] == "off"
-    assert page["batteries"] == [{"name": "home", "soc": 71.5, "battery_w": -420, "stale": False}]
+    assert page["batteries"] == [{"name": "home", "soc": 71.5, "battery_w": -420, "load_w": 405, "stale": False}]
 
 
 def test_reserve_page_without_fresh_data_says_so():
@@ -318,7 +318,7 @@ def test_reserve_page_without_fresh_data_says_so():
     # A read 20 minutes old may be out of date; a grid state that old is not the power there.
     assert page["healthy"] is False
     assert page["power"] is None
-    assert page["batteries"] == [{"name": "home", "soc": 40, "battery_w": 0, "stale": True}]
+    assert page["batteries"] == [{"name": "home", "soc": 40, "battery_w": 0, "load_w": None, "stale": True}]
 
 
 def deye_item(sn, at, **points):
