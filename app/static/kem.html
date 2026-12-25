@@ -161,6 +161,9 @@
             font-family: inherit;
             cursor: pointer;
             touch-action: manipulation;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
         }
         .now-updated svg {
             width: 12px;
@@ -431,15 +434,19 @@
             days: [],               // the cards under them, today's first, and what each shows
             quiet: false,           // nothing moves while this is set
             changed: [],            // the values the present data changed
+            nothingNew: false,      // asked by hand, the answer changed nothing: said once the arrow rests
+            away: false,            // the page was hidden and is not back yet
             reserve: false          // the last answer came from the reserve on Cloudflare
         };
 
         const t = key => i18n[state.lang][key];
 
+        let toastTimer;
         const showToast = text => {
+            clearTimeout(toastTimer);
             $('toast').textContent = text;
             $('toast').classList.add('show');
-            setTimeout(() => $('toast').classList.remove('show'), 2500);
+            toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2500);
         };
 
         const haptic = (type, kind = 'notificationOccurred') => {
@@ -467,16 +474,19 @@
         const EASE = token('--ease');
         const [FAST, BASE, SLOW] = ['--t-fast', '--t-base', '--t-slow'].map(name => parseFloat(token(name)));
         const APPEAR = [{ opacity: 0 }, { opacity: 1 }];
+        const FRESHEN = [{ opacity: 0.35 }, { opacity: 1 }];
         const TURN = [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }];
 
-        // What moves now. `owner` is the element it belongs to; `done` tidies up, at the end or when it is cut short.
+        // What moves now. `part` tells apart what moves on one element for different reasons; `done` tidies up, at the
+        // end or when it is cut short. Not document.hidden: some WebViews say that all the time.
         const running = new Set();
-        const play = (node, frames, ms, { owner = node, done = () => {}, ...timing } = {}) => {
-            if (state.quiet || document.hidden || reduced.matches) return done();
+        const play = (node, frames, ms, { part = '', done = () => {}, ...timing } = {}) => {
+            if (state.quiet || state.away || reduced.matches) return done();
             const anim = node.animate(frames, { duration: ms, easing: EASE, fill: 'both', ...timing });
             const motion = {
                 node,
-                owner,
+                part,
+                fades: 'opacity' in frames[0],
                 end() {
                     if (!running.delete(motion)) return;
                     anim.cancel();
@@ -486,7 +496,7 @@
             running.add(motion);
             anim.onfinish = motion.end;
         };
-        const stop = owner => running.forEach(motion => motion.owner === owner && motion.end());
+        const stop = (node, part = '') => running.forEach(motion => motion.node === node && motion.part === part && motion.end());
 
         // The element as it looks now, to fade out over its new state; laid over its place in the same parent.
         const ghost = node => {
@@ -500,42 +510,39 @@
                 left: `${at.left - box.left - node.parentNode.clientLeft}px`,
                 top: `${at.top - box.top - node.parentNode.clientTop}px`,
                 width: `${at.width}px`,
+                color: getComputedStyle(node).color,        // the card may turn to another one under it
                 opacity: getComputedStyle(node).opacity,
                 pointerEvents: 'none'
             });
             return copy;
         };
 
-        const fadeOut = (old, parent, ms, owner) => {
+        // Nothing else ends it, so one that is already leaving goes on leaving when the next one follows.
+        const fadeOut = (old, parent, ms, timing) => {
             parent.append(old);
-            play(old, [{ opacity: old.style.opacity }, { opacity: 0 }], ms, { owner, done: () => old.remove() });
+            play(old, [{ opacity: old.style.opacity }, { opacity: 0 }], ms, { ...timing, done: () => old.remove() });
         };
 
         // Charts: old and new at once.
         const crossFade = (node, old) => {
             stop(node);
-            fadeOut(old, node.parentNode, BASE, node);
+            fadeOut(old, node.parentNode, BASE);
             play(node, APPEAR, BASE);
         };
 
-        // Text: the old goes first, so that two lines are never read through each other.
+        // Text: the new one starts just before the old one is gone, so that the place is never empty and two lines are
+        // hardly ever read through each other. One cut short on its way in takes only the time that is left of it.
+        const TEXT_OUT = 100, TEXT_IN = 75;
         const swapText = (node, old, rise = 4) => {
+            const ms = TEXT_OUT * old.style.opacity;
             stop(node);
-            fadeOut(old, node.parentNode, FAST, node);
-            play(node, [{ opacity: 0, transform: `translateY(${rise}px)` }, { opacity: 1, transform: 'none' }], BASE, { delay: FAST });
-        };
-
-        // A class that changes a colour or the opacity, faded from what is seen now.
-        const restyle = (node, cls, property) => {
-            if (node.className === cls) return;
-            const was = getComputedStyle(node)[property];
-            stop(node);
-            node.className = cls;
-            play(node, [{ [property]: was }, { [property]: getComputedStyle(node)[property] }], BASE);
+            fadeOut(old, node.parentNode, ms, { easing: 'linear' });
+            play(node, [{ opacity: 0, transform: `translateY(${rise}px)` }, { opacity: 1, transform: 'none' }], BASE,
+                { delay: Math.max(0, ms - TEXT_OUT + TEXT_IN) });
         };
 
         // Opens or closes a block in height, so that what is below slides. One cut short goes on from where it is.
-        const SLIDING = ['height', 'marginTop', 'marginBottom', 'paddingTop', 'borderTopWidth', 'opacity'];
+        const SLIDING = ['height', 'marginTop', 'marginBottom', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'opacity'];
         const measure = node => {
             const style = getComputedStyle(node);
             return Object.fromEntries(SLIDING.map(property => [property, style[property]]));
@@ -559,15 +566,34 @@
             });
         };
 
+        // A card among the others: the gap that parts it from the next one closes with it.
+        const slideCard = (card, open) =>
+            slide(card, open, { closed: { ...CLOSED, marginBottom: `-${getComputedStyle(card.parentNode).rowGap}` } });
+
+        // What was `was` high and holds more or fewer lines now: from there to its new height, so that what is below
+        // slides here too.
+        const heightOf = node => node.getBoundingClientRect().height;
+        const settle = (node, was) => {
+            stop(node, 'height');
+            const is = heightOf(node), card = node.closest('.card');
+            if (!was || !is || Math.abs(is - was) < 0.5) return;
+            card.style.overflow = 'hidden';
+            play(node, [{ height: `${was}px` }, { height: `${is}px` }], BASE, {
+                part: 'height',
+                done() { card.style.overflow = ''; }
+            });
+        };
+
         // Below this the flow is noise: a battery this close to zero counts as idle.
         const IDLE_W = 50;
 
         const DAY = 1440;
 
-        // Minutes since midnight and the date in Kyiv, wherever the phone is.
+        // Minutes since midnight and the date in Kyiv, wherever the phone is. By the zone's old name: Chromium before 106
+        // throws on "Europe/Kyiv".
         const kyivNow = () => {
             const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-                timeZone: 'Europe/Kyiv', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+                timeZone: 'Europe/Kiev', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
                 hour: '2-digit', minute: '2-digit'
             }).formatToParts(new Date()).map(p => [p.type, p.value]));
             return { minute: +parts.hour * 60 + +parts.minute, date: `${parts.year}-${parts.month}-${parts.day}` };
@@ -593,12 +619,26 @@
 
         const published = day => day && day.lines.some(line => line.slots.some(s => s !== 'power_on'));
 
+        const daysFrom = (today, date) => Math.round((Date.parse(date) - Date.parse(today)) / 864e5);
+
+        // The phone's date behind the answer's: the answer's day, and midnight if the phone's clock is just short of it.
+        const nowFor = days => {
+            const now = kyivNow(), begun = days.find(day => day.is_today && day.date > now.date);
+            return begun ? { minute: now.minute >= DAY - 60 ? 0 : now.minute, date: begun.date } : now;
+        };
+
+        // Today and tomorrow by the clock: an answer from just before midnight still calls yesterday today. What it has
+        // of neither is left out; without today's hours the page says what it says when no schedule is published.
+        const daysNow = (days, today) => days.map(day => {
+            const ahead = daysFrom(today, day.date);
+            return { ...day, ahead, is_today: ahead === 0 };
+        }).filter(({ ahead }) => ahead === 0 || ahead === 1);
+
         // DTEK's "06:55 25.12.2026" as minutes from today's midnight; null when it is no time.
         const dtekMinute = (text, today) => {
             const m = /^(\d\d):(\d\d) (\d\d)\.(\d\d)\.(\d{4})$/.exec((text || '').trim());
             if (!m) return null;
-            const days = Math.round((Date.parse(`${m[5]}-${m[4]}-${m[3]}`) - Date.parse(today)) / 864e5);
-            return days * DAY + +m[1] * 60 + +m[2];
+            return daysFrom(today, `${m[5]}-${m[4]}-${m[3]}`) * DAY + +m[1] * 60 + +m[2];
         };
 
         // "04:00", "tomorrow 05:00" or "27.12 05:00", the days counted from today.
@@ -658,7 +698,8 @@
             }
             // No power though the schedule has it.
             if (noticeEnds) return byNotice();
-            const ended = known.findLastIndex((power, i) => i < at && !power) + 1;
+            let ended = at;     // the half-hour in which the last outage was due to end; 0: there was none
+            while (ended > 0 && known[ended - 1]) ended--;
             if (data.power && data.power.verdict === 'late' && ended > 0) {
                 return by(`${t('back').due} ${clock(ended * 30)}`, t('bySchedule'), t('late')(spell(now.minute - ended * 30)));
             }
@@ -730,23 +771,31 @@
             return pack;
         };
 
+        const VOLTS_OUT = 80, VOLTS_IN = 180;
+
         const renderPack = (pack, row) => {
             const [name, soc, flow] = pack.children, [label, dot, volts] = name.children;
             put(label, t('pack')[row.name] ?? row.name);      // DEYE_BATTERIES may name others
-            restyle(pack, row.stale ? 'pack stale' : 'pack', 'opacity');
+            if (pack.classList.contains('stale') !== row.stale) {
+                const was = getComputedStyle(pack).opacity;
+                stop(pack);
+                pack.classList.toggle('stale', row.stale);
+                play(pack, [{ opacity: was }, { opacity: getComputedStyle(pack).opacity }], BASE);
+            }
 
             // The voltage comes and goes with the grid: "Home" glides to its new centre, the numbers under it stay.
+            // The voltage is gone before "Home" sets out and back after it has arrived: they never cross.
             const seen = row.grid_v != null, was = !volts.classList.contains('hidden');
             const left = label.getBoundingClientRect().left;
             const old = was && !seen ? [ghost(dot), ghost(volts)] : [];
             if (seen) put(volts, `${Math.round(row.grid_v)}\u00a0${t('volt')}`);
             if (seen !== was) {
-                [label, dot, volts].forEach(stop);
+                [label, dot, volts].forEach(part => stop(part));
                 [dot, volts].forEach(part => part.classList.toggle('hidden', !seen));
                 const shift = left - label.getBoundingClientRect().left;
-                play(label, [{ transform: `translateX(${shift}px)` }, { transform: 'none' }], BASE);
-                if (seen) [dot, volts].forEach(part => play(part, APPEAR, BASE));
-                old.forEach(part => fadeOut(part, name, BASE, label));
+                play(label, [{ transform: `translateX(${shift}px)` }, { transform: 'none' }], BASE, { delay: seen ? 0 : VOLTS_OUT });
+                if (seen) [dot, volts].forEach(part => play(part, APPEAR, FAST, { delay: VOLTS_IN }));
+                old.forEach(part => fadeOut(part, name, VOLTS_OUT, { easing: 'linear' }));
             }
 
             put(soc, row.soc == null ? '–' : `${Math.round(row.soc)}%`);
@@ -754,10 +803,18 @@
             const w = Math.abs(row.battery_w || 0) < IDLE_W ? 0 : row.battery_w;
             // An en dash for the minus: the typeface has no minus sign.
             put(flow, `${w > 0 ? '+' : w < 0 ? '–' : ''}${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`);
-            restyle(flow, w > 0 ? 'pack-flow in' : w < 0 ? 'pack-flow out' : 'pack-flow', 'color');
+            // The colour belongs to the number: both change at once, and only the opacity softens it.
+            const cls = w > 0 ? 'pack-flow in' : w < 0 ? 'pack-flow out' : 'pack-flow';
+            if (flow.className !== cls) {
+                flow.className = cls;
+                stop(flow);
+                play(flow, FRESHEN, BASE);
+            }
         };
 
         const renderPacks = rows => {
+            slideCard($('packsCard'), rows.length > 0);
+            if (!rows.length) return;       // what it showed leaves with it
             const names = rows.map(row => row.name).join();
             const quiet = state.quiet;
             if (names !== state.packs) {
@@ -765,7 +822,6 @@
                 state.quiet = true;         // other batteries: nothing on them to compare with
                 $('packs').replaceChildren(...rows.map(drawPack));
             }
-            $('packsCard').classList.toggle('hidden', !rows.length);
             rows.forEach((row, i) => renderPack($('packs').children[i], row));
             state.quiet = quiet;
         };
@@ -813,7 +869,7 @@
             const past = el('div', 'ribbon-past'), mark = el('div', 'ribbon-now');
             bar.append(past, mark);
             node.append(bar, hoursRow);
-            return { first, node, bar, hoursRow, past, mark, capsules, at: null,
+            return { first, node, bar, hoursRow, past, mark, capsules, at: null, placed: false,
                 key: JSON.stringify([slice, capsules.map(c => [c.a, c.b])]) };
         };
 
@@ -831,7 +887,10 @@
                 toggle(length, shown && (now === null || a * 30 > now));
                 label.classList.toggle('soon', a <= next && next < b);
             });
-            toggle(row.hoursRow, row.capsules.some(c => !c.label.classList.contains('hidden')));
+            const anyHours = row.capsules.some(c => !c.label.classList.contains('hidden'));
+            if (row.placed) slide(row.hoursRow, anyHours);
+            else toggle(row.hoursRow, anyHours);
+            row.placed = true;
 
             const here = now === null ? null : now / 30 - row.first;
             toggle(row.past, here > 0);
@@ -870,19 +929,20 @@
             return { node, rows, foot };
         };
 
-        const RING = [{ boxShadow: '0 0 0 2px rgba(255, 255, 255, 0.95)' }, { boxShadow: '0 0 0 2px rgba(255, 255, 255, 0)' }];
-
         // DTEK changed the schedule: only the rows it touched fade over, then each capsule that is new rings once.
         const updateRow = (row, all) => {
             const fresh = drawRow(all, row.first);
             if (fresh.key === row.key) return;
-            const old = ghost(row.node), before = row.capsules;
+            const old = ghost(row.node), before = row.capsules, was = heightOf(row.node);
+            const ring = `0 0 0 2px ${getComputedStyle(row.node).color}`;
             stop(row.node);
+            stop(row.node, 'height');
             row.node.replaceWith(fresh.node);
-            Object.assign(row, fresh);
+            Object.assign(row, fresh, { was });
             crossFade(row.node, old);
             row.capsules.filter(c => !before.some(was => was.a === c.a && was.b === c.b)).forEach(c =>
-                play(c.seg, RING, 1600, { pseudoElement: '::before', delay: BASE, easing: 'ease-out', fill: 'none' }));
+                play(c.seg, [{ boxShadow: ring }, { boxShadow: '0 0 0 2px transparent' }], 1600,
+                    { pseudoElement: '::before', delay: BASE, easing: 'ease-out', fill: 'none' }));
         };
 
         const renderDay = (view, day, now, suspended) => {
@@ -890,18 +950,19 @@
             const lines = day.is_today || published(day) ? day.lines.map(line => halves(line.slots)) : [];
             const key = JSON.stringify([state.lang, day.date, day.is_today, suspended, lines.length && day.lines.map(line => line.name)]);
             const morning = lines.length && !(minute >= DAY / 2);
+            let was = 0;
             if (view.key !== key || (morning && !view.rows.some(row => row.first === 0))) {
                 // Another day, or this one published: the card stays, its content fades over.
                 const old = view.node && ghost(view.node);
-                if (old) stop(view.node);
+                if (old) {
+                    was = heightOf(view.node);
+                    stop(view.node);
+                    stop(view.node, 'height');
+                }
                 const fresh = drawDay(day, lines, minute, suspended);
                 view.card.replaceChildren(fresh.node);
                 Object.assign(view, fresh, { key });
-                if (old) {
-                    // The old may be the taller one: it fades within the card.
-                    Object.assign(old.style, { height: `${view.node.offsetHeight}px`, overflow: 'hidden' });
-                    crossFade(view.node, old);
-                }
+                if (old) crossFade(view.node, old);
             } else {
                 if (!morning) {
                     // Noon: the morning closes, together with the space that parted it from the evening.
@@ -913,7 +974,11 @@
                 }
                 view.rows.forEach(row => updateRow(row, lines[row.line]));
             }
-            view.rows.forEach(row => placeRow(row, lines[row.line], minute, !morning));
+            view.rows.forEach(row => {
+                placeRow(row, lines[row.line], minute, !morning);
+                if (row.was) settle(row.node, row.was);
+                row.was = 0;
+            });
             if (view.foot) {
                 const left = lines[0].reduce((sum, power, i) =>
                     sum + (power ? Math.max(0, Math.min(30, (i + 1) * 30 - (minute ?? 0))) : 0), 0);
@@ -922,6 +987,7 @@
                 else if (view.foot.children.length) put(view.foot.children[0], spell(left));
                 else view.foot.replaceChildren(before, el('b', '', spell(left)), after);
             }
+            if (was) settle(view.node, was);
         };
 
         const renderDays = (days, now, suspended) => {
@@ -941,8 +1007,8 @@
             const availability = t('availability')[data.availability];
             if (availability) notes.push(availability);
             if (data.days.some(d => d.lines.length > 1)) notes.push(t('multiLine'));
-            put($('noticeCard'), notes.join(' '));
-            $('noticeCard').classList.toggle('hidden', !notes.length);
+            if (notes.length) put($('noticeCard'), notes.join(' '));
+            slideCard($('noticeCard'), notes.length > 0);
 
             // `reserve`: the page and its data come from the reserve on Cloudflare while the home server is away.
             const stale = !data.healthy && data.updated_at;
@@ -953,7 +1019,7 @@
             } else if (data.reserve) {
                 put($('staleCard'), t('reserve'));
             }
-            $('staleCard').classList.toggle('hidden', !stale && !data.reserve);
+            slideCard($('staleCard'), Boolean(stale || data.reserve));
 
             put($('noSchedule'), t('noSchedule'));
             $('noScheduleCard').classList.toggle('hidden', data.days.length > 0 || data.schedules_suspended);
@@ -971,7 +1037,7 @@
                 play(now, [{ backgroundColor: before.colour }, { backgroundColor: getComputedStyle(now).backgroundColor }], SLOW);
                 play(now, [{ clipPath: `inset(0 0 ${grown}px 0 round ${round})` }, { clipPath: `inset(0 0 0 0 round ${round})` }], BASE);
                 swapText($('nowTop'), before.top, 0);
-                [$('next'), $('nowNotice'), $('nowUpdated')].forEach(node => play(node, APPEAR, BASE, { delay: FAST }));
+                [$('next'), $('nowNotice'), $('nowUpdated')].forEach(node => play(node, APPEAR, BASE, { delay: TEXT_IN }));
             }
             cards.forEach((card, i) => play(card, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
                 BASE, { delay: (standing ? i + 1 : i) * 45 }));
@@ -989,10 +1055,13 @@
             rows.forEach(({ mark }) => play(mark, APPEAR, FAST, { delay: 90 + capsules.length * step + 450 }));
         };
 
-        // The page's one big moment: the first card turns green or red, its words follow, one tap of the phone.
+        // The page's one big moment: the first card turns green or red, its words follow, one tap of the phone. The way
+        // between the two is a dark grey, as their mixture is a muddy brown; dark in the light theme too, for the words
+        // on it are white.
         const switchPower = before => {
             stop($('now'));
-            play($('now'), [{ backgroundColor: before.colour }, { backgroundColor: getComputedStyle($('now')).backgroundColor }], SLOW);
+            play($('now'), [{ backgroundColor: before.colour }, { backgroundColor: '#3a3a3c', offset: 0.35 },
+                { backgroundColor: getComputedStyle($('now')).backgroundColor }], SLOW, { easing: 'linear' });
             swapText($('nowTop'), before.top);
             if (before.next && state.now.step) swapText($('nextStep'), before.next);
             // Not when only the sensor came or went and DTEK's word took over.
@@ -1000,27 +1069,26 @@
         };
 
         // Asked by hand, the answer has to be seen: the values that changed fade in where they stand, all at once,
-        // unless something larger moves them already (the first card taking its colour moves none of its words); if
-        // nothing changed, the time lights up for a moment.
+        // unless something larger fades them in already.
         const answer = moved => {
             const values = state.changed.filter(node => node.offsetParent);
-            values.filter(node => ![...running].some(motion => motion.node !== $('now') && motion.node.contains(node)))
-                .forEach(node => play(node, [{ opacity: 0.35 }, { opacity: 1 }], BASE));
-            if (values.length || moved) return;
-            const time = $('nowUpdatedTime'), { color } = getComputedStyle(time);
-            play(time, [{ color }, { color: '#fff' }, { color }], SLOW, { easing: 'ease-in-out' });
+            values.filter(node => ![...running].some(motion => motion.fades && motion.node.contains(node)))
+                .forEach(node => play(node, FRESHEN, BASE));
+            state.nothingNew = !values.length && !moved;
         };
 
         // The page in its newest state, then what moves. After the page was away (`returned`) only the power
         // switching is worth a motion.
         const show = (data, { byHand, returned }) => {
-            const first = !state.now, cards = visibleCards(), now = kyivNow();
+            const first = !state.now, cards = visibleCards(), now = nowFor(data.days), days = daysNow(data.days, now.date);
+            data = { ...data, days };
             const before = {
                 ...state.now,
                 colour: getComputedStyle($('now')).backgroundColor,
                 height: $('now').offsetHeight,
                 top: ghost($('nowTop')),
-                next: state.now?.step && ghost($('nextStep'))
+                next: state.now?.step && ghost($('nextStep')),
+                heights: ['nowTop', 'nextStep', 'nowNotice', 'noticeCard', 'staleCard'].map(id => [$(id), heightOf($(id))])
             };
             const earlier = new Set(running);
             state.changed = [];
@@ -1029,14 +1097,17 @@
             renderNow(data, now);
             renderPacks(data.batteries);
             renderNotices(data);
-            renderDays(data.days, now, data.schedules_suspended);
+            renderDays(days, now, data.schedules_suspended);
             state.quiet = false;
 
             const fresh = visibleCards().filter(card => !cards.includes(card));
             if (first) return open(before, fresh);
-            if (before.on !== state.now.on) switchPower(before);
+            const switched = before.on !== state.now.on;
+            if (switched || !returned) before.heights.forEach(([node, was]) => settle(node, was));
+            if (switched) switchPower(before);
             else if (!returned && before.next && state.now.step && before.step !== state.now.step) swapText($('nextStep'), before.next);
-            if (!returned) fresh.forEach(card => play(card, APPEAR, BASE));
+            // Those between others slide open instead.
+            if (!returned) fresh.filter(card => ![...running].some(motion => motion.node === card)).forEach(card => play(card, APPEAR, BASE));
             // The arrow and the minute's mark are no news.
             if (byHand) answer([...running].some(motion => !earlier.has(motion) && !motion.node.matches('#nowArrow, .ribbon-now')));
         };
@@ -1064,12 +1135,12 @@
 
         // One question at a time, whoever asks: the timer, a tap on the arrow (`byHand`) or the page coming back
         // (`returned`). It only asks our own service, which reads DTEK at its own pace. The timer starts anew after
-        // each answer and rests while the page is hidden.
+        // each answer and rests while the page is away.
         let asking = null, timer, answeredAt = 0;
 
         const askLater = () => {
             clearTimeout(timer);
-            if (!document.hidden) timer = setTimeout(ask, state.reserve ? RESERVE_REFRESH : REFRESH_INTERVAL);
+            if (!state.away) timer = setTimeout(ask, state.reserve ? RESERVE_REFRESH : REFRESH_INTERVAL);
         };
 
         const ask = async ({ byHand = false, returned = false } = {}) => {
@@ -1106,20 +1177,33 @@
             play($('now'), APPEAR, BASE);
         };
 
-        // The arrow turns while a question asked by hand is out, always to the end of a turn.
+        // The arrow turns while a question asked by hand is out, always to the end of a turn: half a turn to get going,
+        // whole ones at that speed as long as it takes, half a turn to come to rest. So a quick answer has one turn.
         const turnArrow = () => {
-            if ($('nowUpdated').classList.contains('asking')) return;
-            $('nowUpdated').classList.add('asking');
-            const turn = () => {
+            const move = (from, to, ms, easing, then) => {
                 stop($('nowArrow'));
-                play($('nowArrow'), TURN, SLOW, { easing: 'ease-in-out' });
-                setTimeout(() => asking?.byHand ? turn() : $('nowUpdated').classList.remove('asking'), SLOW);
+                play($('nowArrow'), [{ transform: `rotate(${from}deg)` }, { transform: `rotate(${to}deg)` }], ms, { easing });
+                setTimeout(then, ms);
             };
-            turn();
+            const goOn = () => asking?.byHand ? move(180, 540, 430, 'linear', goOn)
+                : move(180, 360, SLOW / 2, 'cubic-bezier(0.3, 0.42, 0.6, 1)', rest);
+            const rest = () => {
+                stop($('nowArrow'));
+                $('nowUpdated').classList.remove('asking');
+                if (!state.nothingNew) return;
+                // Nothing changed: the time lights up for a moment.
+                state.nothingNew = false;
+                const time = $('nowUpdatedTime'), { color } = getComputedStyle(time);
+                play(time, [{ color }, { color: '#fff' }, { color }], SLOW, { easing: 'ease-in-out' });
+            };
+            $('nowUpdated').classList.add('asking');
+            move(0, 180, SLOW / 2, 'cubic-bezier(0.4, 0, 0.7, 0.58)', goOn);
         };
 
         const askByHand = () => {
-            if (asking?.byHand) return;
+            // One tap, one question, until the arrow rests.
+            if ($('nowUpdated').classList.contains('asking')) return;
+            state.away = false;     // whoever taps it sees it
             haptic('light', 'impactOccurred');
             // The timer's question already on its way will do.
             if (asking) asking.byHand = true;
@@ -1127,7 +1211,9 @@
             turnArrow();
         };
 
+        // Away is only a page that was seen to be hidden: a WebView may call itself hidden all the time.
         const leave = () => {
+            state.away = true;
             running.forEach(motion => motion.end());
             clearTimeout(timer);
             // An answer to this question would be old by the time the page is back. The first one is still wanted.
@@ -1138,8 +1224,10 @@
         };
 
         const comeBack = () => {
-            if (asking || document.hidden) return;
-            if (Date.now() - answeredAt > FRESH) ask({ returned: true });
+            const returned = state.away;
+            state.away = false;
+            if (asking) return;
+            if (Date.now() - answeredAt > FRESH) ask({ returned });
             else askLater();
         };
 
