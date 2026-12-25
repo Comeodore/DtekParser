@@ -475,6 +475,7 @@
         const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
         const EASE = token('--ease');
         const [FAST, BASE, SLOW] = ['--t-fast', '--t-base', '--t-slow'].map(name => parseFloat(token(name)));
+        const OPENING = 400;
         const APPEAR = [{ opacity: 0 }, { opacity: 1 }];
         const FRESHEN = [{ opacity: 0.35 }, { opacity: 1 }];
         const TURN = [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }];
@@ -1021,20 +1022,18 @@
 
         const visibleCards = () => [...document.querySelectorAll('.card')].filter(card => card.offsetParent);
 
-        // The first data. The cards rise one after the other; the first one, when it already stands there with
-        // "Loading...", takes its colour and grows to its height instead. A card comes whole: parts of the chart
-        // that arrived on their own, some with their numbers and some before them, looked like a stutter.
+        // The first data: the whole page fades in at once, as one picture. The first card, when it already stands there
+        // with "Loading...", takes its colour and grows to its height meanwhile.
         const open = (before, cards) => {
-            const now = $('now'), standing = !cards.includes(now);
-            if (standing) {
+            const now = $('now'), slowly = { easing: 'ease' };
+            if (!cards.includes(now)) {
                 const grown = now.offsetHeight - before.height, round = getComputedStyle(now).borderRadius;
-                play(now, [{ backgroundColor: before.colour }, { backgroundColor: getComputedStyle(now).backgroundColor }], SLOW);
-                play(now, [{ clipPath: `inset(0 0 ${grown}px 0 round ${round})` }, { clipPath: `inset(0 0 0 0 round ${round})` }], BASE);
+                play(now, [{ backgroundColor: before.colour }, { backgroundColor: getComputedStyle(now).backgroundColor }], OPENING, slowly);
+                play(now, [{ clipPath: `inset(0 0 ${grown}px 0 round ${round})` }, { clipPath: `inset(0 0 0 0 round ${round})` }], OPENING, slowly);
                 swapText($('nowTop'), before.top, 0);
-                [$('next'), $('nowNotice'), $('nowUpdated')].forEach(node => play(node, APPEAR, BASE, { delay: TEXT_IN }));
+                [$('next'), $('nowNotice'), $('nowUpdated')].forEach(node => play(node, APPEAR, OPENING, slowly));
             }
-            cards.forEach((card, i) => play(card, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
-                BASE, { delay: (standing ? i + 1 : i) * 45 }));
+            cards.forEach(card => play(card, APPEAR, OPENING, slowly));
         };
 
         // The page's one big moment: the first card turns green or red, its words follow, one tap of the phone. The way
