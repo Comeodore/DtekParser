@@ -113,6 +113,16 @@ def create_app(service: Service) -> FastAPI:
                                    actual_for(collector.name, now))
         return JSONResponse(payload, headers=NO_CACHE)
 
+    @app.get("/api/v1/home")
+    async def home(request: Request, source: Optional[str] = Query(None)):
+        """The home battery alone, as in the schedule's `batteries`: Home Assistant has new numbers every 2 s, and the
+        open mini app asks for them as often."""
+        power = service.power
+        row = power.battery_payload() if power is not None and power.source == resolve(request, source).name else None
+        if row is None:
+            raise HTTPException(404, "no home battery here")
+        return JSONResponse(row, headers=NO_CACHE)
+
     @app.get("/api/v1/schedule/today")
     async def schedule_today(request: Request, source: Optional[str] = Query(None)):
         return schedule_payload(resolve(request, source), now_kyiv())["today"]

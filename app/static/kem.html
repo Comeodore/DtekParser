@@ -313,6 +313,9 @@
         // No answer from either of them for this long: a failure, so that the next question can be asked.
         const GIVE_UP = 20000;
         const REFRESH_INTERVAL = 10000;
+        // The home battery alone, between two answers of the above: the Victron has new numbers every 2 s.
+        const HOME_ENDPOINT = '/api/v1/home?source=kem';
+        const HOME_INTERVAL = 2000;
         // While the reserve on Cloudflare answers (`reserve`), once a minute: its data changes no faster (DTEK
         // every 5 min, the power and Deye about once a minute), and its requests count against a daily limit.
         const RESERVE_REFRESH = 60000;
@@ -353,6 +356,7 @@
                 reserve: 'The home server is down, so the service runs from the cloud and data may come with a delay.',
                 loadError: '⚠️ Load error',
                 kilowatt: 'kW',
+                watt: 'W',
                 volt: 'V',
                 pack: { home: 'Home', elevator: 'Elevator', water: 'Water' },
                 off: { next: 'Off', until: 'Outage until', none: 'No outages today', noMore: 'No more outages today' },
@@ -404,6 +408,7 @@
                 reserve: 'Домашній сервер не працює, сервіс працює через хмару, тому дані можуть надходити із затримкою.',
                 loadError: '⚠️ Помилка',
                 kilowatt: 'кВт',
+                watt: 'Вт',
                 volt: 'В',
                 pack: { home: 'Дім', elevator: 'Ліфт', water: 'Вода' },
                 off: { next: 'Вимкнуть', until: 'Відключення до', none: 'Сьогодні без відключень', noMore: 'Сьогодні більше без відключень' },
@@ -433,6 +438,7 @@
             lang: 'en',
             now: null,              // what the first card shows; null until the first data
             packs: null,            // the batteries shown, by name
+            homeGrid: false,        // Home is shown with the grid's voltage
             days: [],               // the cards under them, today's first, and what each shows
             quiet: false,           // nothing moves while this is set
             changed: [],            // the values the present data changed
@@ -803,9 +809,12 @@
 
             put(soc, row.soc == null ? '–' : `${Math.round(row.soc)}%`);
             soc.classList.toggle('low', row.soc != null && row.soc <= 20);
-            const w = Math.abs(row.battery_w || 0) < IDLE_W ? 0 : row.battery_w;
-            // An en dash for the minus: the typeface has no minus sign.
-            put(flow, `${w > 0 ? '+' : w < 0 ? '–' : ''}${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`);
+            const exact = Math.round(row.battery_w || 0), w = Math.abs(exact) < IDLE_W ? 0 : exact;
+            // Home to the watt, as the Victron has it; the building's to 0.1 kW. An en dash for the minus: the typeface
+            // has no minus sign.
+            const home = row.name === 'home', shown = home ? exact : w;
+            const amount = home ? `${Math.abs(exact)}\u00a0${t('watt')}` : `${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`;
+            put(flow, `${shown > 0 ? '+' : shown < 0 ? '–' : ''}${amount}`);
             // The colour belongs to the number: both change at once, and only the opacity softens it.
             const cls = w > 0 ? 'pack-flow in' : w < 0 ? 'pack-flow out' : 'pack-flow';
             if (flow.className !== cls) {
@@ -826,6 +835,7 @@
                 $('packs').replaceChildren(...rows.map(drawPack));
             }
             rows.forEach((row, i) => renderPack($('packs').children[i], row));
+            state.homeGrid = rows.some(row => row.name === 'home' && row.grid_v != null);
             state.quiet = quiet;
         };
 
@@ -1122,11 +1132,41 @@
         const askLater = () => {
             clearTimeout(timer);
             if (!state.away) timer = setTimeout(ask, state.reserve ? RESERVE_REFRESH : REFRESH_INTERVAL);
+            askHomeLater();
+        };
+
+        // Home's numbers alone, while no question about the whole page is out. A failure is left to that one to show.
+        let homeTimer;
+
+        const askHomeLater = () => {
+            clearTimeout(homeTimer);
+            if (!state.away && !state.reserve && homePack()) homeTimer = setTimeout(askHome, HOME_INTERVAL);
+        };
+
+        const homePack = () => $('packs').children[(state.packs ?? '').split(',').indexOf('home')];
+
+        const askHome = async () => {
+            const asked = Date.now(), left = new AbortController();
+            const patience = setTimeout(() => left.abort(), HOME_TIMEOUT);
+            let row = null;
+            try {
+                const res = await fetch(`${HOME_ENDPOINT}&_t=${asked}`, { signal: left.signal });
+                if (res.ok) row = await res.json();
+            } catch {} finally {
+                clearTimeout(patience);
+            }
+            // The whole page was asked for or answered meanwhile, and goes on from there; or nobody is looking.
+            if (asking || answeredAt > asked || state.away) return;
+            // The grid is gone or back: the whole page changes, not this number alone.
+            if (row && (row.grid_v != null) !== state.homeGrid) return ask();
+            if (row) renderPack(homePack(), row);
+            askHomeLater();
         };
 
         const ask = async ({ byHand = false, returned = false } = {}) => {
             if (asking) return;
             clearTimeout(timer);
+            clearTimeout(homeTimer);
             const mine = asking = { byHand, returned, left: new AbortController() };
             const patience = setTimeout(() => mine.left.abort(), GIVE_UP);
             try {
@@ -1197,6 +1237,7 @@
             state.away = true;
             running.forEach(motion => motion.end());
             clearTimeout(timer);
+            clearTimeout(homeTimer);
             // An answer to this question would be old by the time the page is back. The first one is still wanted.
             if (!asking || !state.now) return;
             const { left } = asking;
