@@ -1,21 +1,15 @@
 # dtek-edge: the reserve of dtek-service on Cloudflare
 
-The schedules keep coming when the homelab is off: `dtek-edge` reads DTEK from a
-Cloudflare Worker, without a browser, and while the home service is away it messages that
-service's chats in its place, with DTEK's news and the power gone or back, through the same bots
-and in the same words. It
-started on 01.11.2026 as a test that only read (as `dtek-watch-test`, in `cf-watch/`), and has been the
-reserve since 02.11.2026; renamed `dtek-edge` on 04.11.2026.
+The schedules keep coming when the homelab is off: while the home service is away, `dtek-edge`
+(a Cloudflare Worker) has DTEK read by a browser on a GitHub runner and messages that service's
+chats in its place, with DTEK's news and the power gone or back, through the same bots and in the
+same words. It started on 01.11.2026 as a test that only read (as `dtek-watch-test`, in
+`cf-watch/`), and has been the reserve since 02.11.2026; renamed `dtek-edge` on 04.11.2026. Until
+25.12.2026 it read DTEK itself (see "How it reads DTEK").
 
 Since 05.11.2026 it spends nothing of the account's free Durable Object time while the home service
-is alive (see "No Durable Object while home is alive" below). The reading itself is still the way
-airdanger's edge polls, but only while it is needed: a Durable Object (`Watcher`, one per source,
-kem and krem) reads, then sets its alarm for the next read 5 minutes later, and with nothing left to
-do it sets none and sleeps. Cron runs land in a random Cloudflare data center (30 of them in 3 hours,
-Warsaw 6 times out of 379), so a read from the cron would show the site one visitor hopping between
-continents; the Durable Object, created with the location hint `eeur`, stays where it was placed
-(Frankfurt, despite the hint) and keeps its cookies, and logs its data center and outgoing address
-(`colo`, `ip`) once an hour.
+is alive (see "No Durable Object while home is alive" below): its Durable Object (`Watcher`, one per
+source, kem and krem) only takes the reads it is brought and sends the messages.
 
 ## Taking turns with the home service
 
@@ -41,13 +35,12 @@ the home service has gone quiet.
   here while the service was away (`grid_day`), for the hours it missed, so its own mini app splits
   today's grid into night and day too.
 - **The cron, every minute, reads D1 only** (`home`, `edge`, `kv`) and does more only for a source
-  whose home service has gone quiet: it wakes that source's object once the object must read
-  (readsWanted: the last good push is 5 minutes old, or the reserve has the turn, or a stand-in page
-  was asked for in the last 10 minutes) and its loop is not running (`edge.loop_at`, the object's next
-  alarm, missing or more than 2 minutes behind), and it watches the power (below). A source never
-  heard from (no `home` row) is not taken for one away.
-- **The reserve takes over DTEK's news.** With `MODE=live`, the object woken for a source whose last
-  good push is 5 minutes old (`LEASE_MIN`) takes it over on that read: from then on every read goes
+  whose home service has gone quiet: it starts the reader once DTEK must be read (readsWanted: the
+  last good push is 5 minutes old, or the reserve has the turn, or a stand-in page was asked for in
+  the last 10 minutes) and none is at it (`kv.reader`), and it watches the power (below). A source
+  never heard from (no `home` row) is not taken for one away.
+- **The reserve takes over DTEK's news.** With `MODE=live`, the object brought a read of a source
+  whose last good push is 5 minutes old (`LEASE_MIN`) takes it over on that read: from then on every read goes
   through `dtek-brain`, starting from the last pushed baseline, and the texts go to the same chats
   through the same bot. `dtek-brain` (brain.py, a Python Worker on a service binding) runs the
   home service's own parser, detector and message texts (app/brain.py), so it decides and
@@ -60,7 +53,7 @@ the home service has gone quiet.
   may have the turn (`edge.since`, or the last good push at least 4 minutes old); then, if the
   reserve took over meanwhile, the object hands over the baseline it went on with and stops, and the
   home service detects from that baseline, so what the reserve sent is not sent again and only later
-  news follows. With the home service in charge again the object sleeps after its next alarm.
+  news follows. The reader is told to stop at its next call.
 - **Power gone or back: home first, the reserve only while it is away (05.11.2026).** The home
   service sends these while it runs (Home Assistant for kem, the Deye inverter for krem). Once a
   source has not been heard from at all for 5 minutes (`alive_at`: no push and no sign of life), the
@@ -71,7 +64,7 @@ the home service has gone quiet.
   inverters in one call), going on from the state the home service last pushed. A change is judged
   and worded by dtek-brain's `power` with the home service's own `next_state` and `render_power`
   (duration, battery, the schedule's end or "unscheduled", DTEK's notice; the schedule of the
-  object's last read, or of the home service's last baseline when that is newer) and queued in the
+  reader's last read, or of the home service's last baseline when that is newer) and queued in the
   source's object, which sends it with DTEK's news, kept 6 h as at home. A turn with no pushed state
   only sets one at its first look (`first`). A home service that starts claims the power back before
   it watches it again (`POST /claim/<source>` with `{"power": true}`, Edge.take_back_power): it keeps
@@ -99,7 +92,7 @@ the home service has gone quiet.
   Text modules), and the page, finding the home server down the same way (or no answer in 8 s), asks
   `GET https://dtek-edge.maksymchuk-vladimir.workers.dev/page/<source>` for its data (CORS for
   the pages' host only; `RESERVE_API` in the page). That data is built from D1 alone: dtek-brain's `page`
-  from the newer of the object's last good read (`edge.read`: the house, `read_at`, the house's part of
+  from the newer of the reader's last good read (`edge.read`: the house, `read_at`, the house's part of
   the fact) and the home service's last push (`snapshot`, since 02.12.2026: before, a page served just
   after the lab went down showed the read of the reserve's last turn, often days old), with
   `reserve: true`, which the page shows as a note with the time of that read. For kem it also has
@@ -119,7 +112,7 @@ the home service has gone quiet.
   (the home service's `DEYE_*`), kept in `kv` until a day before it expires. dtek-brain parses the
   readings with the home service's own `app/inverter/reading.py`. A page served from here marks itself
   wanted (`edge.page_at`, at most once a minute), and for 10 minutes the cron reads the Victron and
-  Deye and the object DTEK for it, in case the home service is alive and only the tunnel is down; since
+  Deye and the reader DTEK for it, in case the home service is alive and only the tunnel is down; since
   02.12.2026 only what the home service has not pushed fresh itself (its `snapshot`, a `victron` or
   `deye_items` under 10 minutes old: pushedFresh), so a tunnel down costs no Durable Object time; asking
   `/page/<source>` marks nothing, so nothing on workers.dev can wake a read. One dtek-brain call serves
@@ -139,7 +132,7 @@ power: when its internet is down that long, so that its own messages go out only
 `MODE=test` runs the reserve on every read regardless of the home service, from a baseline of
 its own, and sends only to `TEST_CHAT_ID`, marked "🧪 reserve". `POST /test/<source>` with
 `{"forget": "days" | "outage" | "shown" | "all"}` makes it forget what the home service has seen
-(or the schedules it showed), so the next read (at once) reports the current state as news. `POST /status/<source>` shows the last
+(or the schedules it showed), so the reader's next read reports the current state as news. `POST /status/<source>` shows the last
 push (age, chats, language, power), the reserve's turn, the outbox, the object's alarm and the power as
 watched here; it wakes the object, so it is for checks only; all endpoints take
 `Authorization: Bearer <EDGE_KEY>`, the key in the home `.env`. Tested on 02.11.2026: both bots
@@ -152,8 +145,8 @@ Then live, the same day, with dtek-service stopped from 14:53 to 15:07 (Kyiv tim
 
 So while the home service is away, news could be late by up to the lease plus one read interval: 15
 minutes with the lease of 10 minutes it then had. The user had it cut to 5 minutes the same day. Since
-05.11.2026 the cron wakes the object within a minute of the lease running out, and the object reads at
-once, so the first read after the home service went quiet comes 5 to 6 minutes after its last push.
+25.12.2026 the first read comes 6 to 8 minutes after the home service's last push: the lease, the cron's
+minute and the start of a runner.
 
 ## No Durable Object while home is alive (05.11.2026)
 
@@ -194,67 +187,34 @@ for away, and a state only first seen here is not handed back.
 
 ## How it reads DTEK
 
-Incapsula challenges only the HTML page; `POST /ua/ajax` reaches the site. A request without a
-CSRF token gets `400` and the Yii2 cookie `_csrf-dtek-<site>`. That cookie is signed, not
-encrypted, so the worker takes the token from it and masks it the way Yii does (random mask +
-mask XOR token, base64url) for `X-CSRF-Token`. `getHomeNum` then answers as it does for the
-page: the houses with their groups and outage notice, and, when the `updateFact` it is given is
-older than DTEK's, the whole `fact` and `preset` too. The cookies are kept between runs; a new
-CSRF cookie is fetched only when the old one stops working (`refreshed = 1`), and Incapsula's
-own cookies stay through that, so the worker remains one returning visitor.
+With the home service's own browser client (app/dtek/client.py) on a GitHub runner:
+`.github/workflows/dtek-read.yml` runs `edge/reader.py`, the reader. All the rules are in the worker
+(worker.js startReader, readerCall):
 
-Incapsula does not always let the POST through: now and then it answers with its JS challenge
-(`challenged = 1`). The worker then does not ask again at once: while the challenges go on, the
-next read waits the longer of the interval and 2, 4, 8, then 15 minutes.
+- **Start.** The cron starts the workflow through GitHub's API (`workflow_dispatch`) with the secret
+  `GITHUB_TOKEN`: a fine-grained token for this repo alone, with Actions read and write. A runner
+  calls about 45 seconds later, so the first read comes 6 to 8 minutes after the home service's last
+  push. With the home service alive it is started every 6 hours (00:17, 06:17… UTC) for one read of
+  both sites, which shows in `runs` that the reserve still can.
+- **What to read.** The reader asks `POST /reader` and gets the addresses there, so neither they nor
+  any key is kept at GitHub. It proves who it is with GitHub's signed token of the run (OIDC,
+  readerClaims): only this workflow on `main` of this repo is let in.
+- **Reads.** It loads the page once, asks about the street, brings the house and its groups' schedules
+  to `POST /reader`, and is told when to read next (5 minutes) or to stop: once the home service is
+  back, after 2 hours (the cron then starts the next one), or after a read that failed.
+- **Refusals.** Whoever is refused does not ask again: the run ends, and the next begins on another
+  address 5, 5, 8, then 15 minutes later. Never give a runner the home service's cookies: a visitor
+  seen at two addresses can cost the home address its access.
+- **The log.** The repo and its Actions logs are public: the reader prints "read" or "not read" and
+  nothing else. Errors go to D1 (`runs.error`). When a run was made can be seen by anyone, and with it
+  roughly when the home service was away.
 
-## Finding the interval
-
-One round on 01.11.2026, cron version, both sources together. Each interval was read for an hour,
-with 20 quiet minutes between, and each hour started as a new visitor with no back-off. It was
-stopped at 01:10 Kyiv time, once the random data centers came to light, so 1 and 3 minutes were
-never read. Kyiv time, good reads out of all, and the longest stretch without data:
-
-| Interval | Hour | krem | kem |
-| --- | --- | --- | --- |
-| 4 min | 22:00-23:00 | 13/14, 8 min | 12/14, 8 min |
-| 5 min | 23:20-00:20 | 5/11, 25 min | 9/12, 10 min |
-| 2 min | 00:40-01:10 | 14/16, 4 min | 8/12, 15 min |
-
-About 23% of reads were challenged. The challenges came in streaks, and reading more often did
-not draw more of them: 5 minutes was the worst hour. A new visitor was no clean start either:
-three of the six hour starts were challenged on the first read. Every read that went through
-matched the home service (fact and house notice). One hour per interval, at night, is a small
-sample, so this shows large differences only. 5 minutes, the longest interval tried, is what the
-Durable Object reads at.
-
-The Durable Object's first night (02.11.2026, 01:40-10:51 Kyiv time, kem only) did much better:
-103 of 111 reads went through, 7% were challenged, and every challenge was a single one, so the
-longest stretch without data was 10 minutes. The CSRF cookie was fetched once, at the start, and
-the outgoing address stayed the same all night. Every good read matched the home service, and
-DTEK's new fact of 06:12 arrived on the 06:21 read, as it did at home. Both the place and the
-visitor stayed the same through the night, while in the round both changed, so it is not known
-which of the two made the difference.
-
-Rows from `at >= 1793563394807` (20:03 UTC) up to 23:12 UTC belong to the round. The Durable
-Object's rows come after and have `colo` set once an hour. Per interval, the challenge share and
-the longest stretch without data:
-
-```sql
-WITH gaps AS (  -- minutes between two good reads of the same interval (one hour each)
-  SELECT source, interval,
-         (at - lag(at) OVER (PARTITION BY source, interval ORDER BY at)) / 60000.0 AS gap
-  FROM runs WHERE at >= 1793563394807 AND ok = 1
-), totals AS (
-  SELECT source, interval, count(*) AS reads, sum(ok) AS ok, sum(challenged) AS challenged,
-         count(DISTINCT at / 3600000) AS blocks
-  FROM runs WHERE at >= 1793563394807 GROUP BY source, interval
-)
-SELECT t.interval, t.source, t.reads, t.ok, t.challenged,
-       round(100.0 * t.challenged / t.reads, 1) AS challenged_pct,
-       round(max(g.gap), 1) AS max_gap_min, round(avg(g.gap), 1) AS avg_gap_min, t.blocks
-FROM totals t LEFT JOIN gaps g USING (source, interval)
-GROUP BY t.interval, t.source ORDER BY t.interval, t.source;
-```
+Until 25.12.2026 the worker asked `POST /ua/ajax` itself, without a browser. In November most of
+those reads went through (103 of 111 in the night of 02.11.2026), some with a challenge in between;
+from 16.12.2026 on Incapsula refused every one with a fixed rule per site (HTTP 403, `B15(11,…)` in
+`x-iinfo`, 27 of 27), most likely for coming from Cloudflare. On 25.12.2026 a browser on a GitHub
+runner read both sites at the first try, with the same update times as at home. That code is in
+the history before the reader (edge/worker.js getHomeNum).
 
 ## Budget on Workers Free (shared with airdanger)
 
@@ -267,19 +227,19 @@ minute.
 | Limit (Free) | airdanger | dtek-edge + dtek-brain, home alive | dtek-edge + dtek-brain, home away |
 | --- | --- | --- | --- |
 | Worker requests, 100,000 | ~1,450 (edge cron) | ~4,300 (2 × 1,440 pushes, 1,440 cron runs) plus one a mini app opened | 1,440 cron runs, dtek-brain on changes, the stand-in pages and their data once a minute |
-| Durable Objects duration, 13,000 GB-s | ~10,800 (Poller active all day) | 0 | ~30 a day (a read every 5 minutes per source, well under a second each) |
-| Durable Objects requests, 100,000 | ~43,200 | 0 | ~700 a day (2 × 288 alarms, the sends, a wake-up) |
+| Durable Objects duration, 13,000 GB-s | ~10,800 (Poller active all day) | 0 | ~30 a day (taking a read every 5 minutes per source, well under a second each) |
+| Durable Objects requests, 100,000 | ~43,200 | 0 | ~600 a day (2 × 288 reads brought, the sends) |
 | Cron triggers, 5 per account | 1 | 1 (every minute) | |
-| D1 rows written, 100,000 | 0 | ~2,900 (a push is one upsert) | ~600 reads + ~1,500 power readings |
+| D1 rows written, 100,000 | 0 | ~2,900 (a push is one upsert) | ~1,200 for the reads + ~1,500 power readings |
 | D1 rows read, 5,000,000 | 0 | ~10,000 (the cron's 3 queries) | about the same |
-| CPU, 10 ms per invocation | edge p99 ~1.1 ms | push 1–3 ms; cron ~1 ms | cron: D1, VRM (~600 B), Deye (~14 KB, every other minute), D1; alarm 5 ms p50, 8 max; dtek-brain 5–9 ms a call |
-| Subrequests, 50 per invocation | | 1 | cron 3–5; a read 3 to 5 (DTEK once or twice, D1, dtek-brain, trace once an hour); 3 messages a send run |
+| CPU, 10 ms per invocation | edge p99 ~1.1 ms | push 1–3 ms; cron ~1 ms | cron: D1, VRM (~600 B), Deye (~14 KB, every other minute), D1; dtek-brain 5–9 ms a call |
+| Subrequests, 50 per invocation | | 1 | cron 3–5; a read brought 3 to 6 (the objects, D1, dtek-brain, GitHub's keys); 3 messages a send run |
 
 The Durable Objects duration is the tight line: airdanger's Poller is active all day and uses
 about 83% of it, so a Durable Object anywhere else on the account that is held awake (a timer, a
 hanging call) can run it out for everyone, as on 04.11.2026. A Durable Object is billed only while
-it runs or is held in memory unable to hibernate; this one waits on its alarm, or on nothing when it
-sleeps. Check it with GraphQL `durableObjectsPeriodicGroups` (`activeTime`, microseconds, times
+it runs or is held in memory unable to hibernate; this one waits for the next read, or on
+nothing. Check it with GraphQL `durableObjectsPeriodicGroups` (`activeTime`, microseconds, times
 0.125 GB) and `durableObjectsInvocationsAdaptiveGroups` (`requests`) per `namespaceId` (dtek-edge's is
 `eedf1aa9b3cc4f26bcfb4ba71b332a2d`, still named `dtek-watch-test_Watcher`). CPU is per invocation: a
 run that goes over fails on its own and does not touch airdanger. In the cron version 3 reads of 78
@@ -300,7 +260,7 @@ Last runs (`mode`: `home` while the home service is in charge, `reserve` while t
 `home_age`: seconds since the last push):
 
 ```sql
-SELECT datetime(at / 1000, 'unixepoch') AS utc, source, ok, refreshed, challenged, http, ms,
+SELECT datetime(at / 1000, 'unixepoch') AS utc, source, ok, challenged, http, ms,
        fact_update, outage, mode, home_age, events, queued, error
 FROM runs ORDER BY at DESC LIMIT 20;
 ```
@@ -317,7 +277,7 @@ A day per row:
 
 ```sql
 SELECT date(at / 1000, 'unixepoch') AS day, source, count(*) AS runs, sum(ok) AS ok,
-       sum(challenged) AS challenged, sum(refreshed) AS refreshed,
+       sum(challenged) AS challenged,
        sum(match_fact = 0) AS fact_differs, sum(match_outage = 0) AS outage_differs,
        sum(prod_ok = 0) AS home_down, max(ms) AS max_ms
 FROM runs GROUP BY day, source ORDER BY day DESC, source;
@@ -326,23 +286,14 @@ FROM runs GROUP BY day, source ORDER BY day DESC, source;
 `prod_*` and `match_*` compared each read with the home service until 02.11.2026; since the
 reserve went live the worker no longer asks the home service, the home service tells it.
 
-Where the reads ran from:
+`colo` is `github:<run id>`: the run is at `github.com/Comeodore/DtekParser/actions/runs/<run id>`.
 
-```sql
-SELECT datetime(at / 1000, 'unixepoch') AS utc, colo, ip FROM runs
-WHERE colo IS NOT NULL ORDER BY at DESC LIMIT 24;
-```
-
-CPU per read is in Workers Observability (`$workers.cpuTimeMs` on the `alarm` events of
-`dtek-edge`). The data center of cron runs is the `coloCode` dimension of the GraphQL
-`workersInvocationsAdaptive` dataset.
+CPU per read is in Workers Observability (`$workers.cpuTimeMs` of `dtek-edge`).
 
 ## Pausing and removing it
 
-To pause, add a plain-text variable `PAUSED` = `1`: the next alarm does not set another, the cron
-clears any that is left and watches no power. Remove the variable to start again; the Durable Object
-keeps its cookies, so it is the same visitor. To begin as a new visitor, read through a new object
-(another name passed to `idFromName`).
+To pause, add a plain-text variable `PAUSED` = `1`: the cron starts no reader and watches no power,
+a reader at work is told to stop, and nothing queued is sent. Remove the variable to start again.
 
 To stop only the messages, set `MODE` to `off`: the worker keeps taking the pushes and reading while
 the home service is away, but never takes a source over or watches the power (claims then always

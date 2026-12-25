@@ -1,7 +1,8 @@
 """What the reserve on Cloudflare runs as dtek-brain (edge/brain.py): one read of DTEK in, the next
 baseline and the chats' texts out, decided exactly as a cycle of this service decides them.
 
-The reserve's Durable Object reads DTEK and keeps the baseline; this module only parses, detects and renders.
+The reserve has DTEK read (edge/reader.py) and its Durable Object keeps the baseline; this module only parses,
+detects and renders.
 It is bundled with the modules it imports, so nothing here may need the browser, the database or Telegram.
 
 One thing the reserve sends that this service does not: the schedules themselves. The mini app shows them while

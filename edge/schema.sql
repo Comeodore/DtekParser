@@ -5,9 +5,9 @@ CREATE TABLE IF NOT EXISTS runs (
   source TEXT NOT NULL,         -- kem | krem
   interval INTEGER,             -- minutes between reads in force at that moment
   ok INTEGER NOT NULL,
-  stage TEXT,                   -- where the run ended: cookies, getHomeNum, parse, done
-  refreshed INTEGER NOT NULL,   -- 1 when the CSRF cookie had to be fetched anew
-  challenged INTEGER,           -- 1 when Incapsula answered with its JS challenge
+  stage TEXT,                   -- until 25.12.2026: where the run ended: cookies, getHomeNum, parse, done
+  refreshed INTEGER NOT NULL,   -- until 25.12.2026: 1 when the CSRF cookie had to be fetched anew
+  challenged INTEGER,           -- 1 when Incapsula refused (until 25.12.2026: answered with its JS challenge)
   http INTEGER,
   iinfo TEXT,                   -- Incapsula's x-iinfo header
   ms INTEGER,                   -- time spent on DTEK
@@ -30,8 +30,8 @@ CREATE TABLE IF NOT EXISTS runs (
   match_fact INTEGER,
   match_outage INTEGER,
   error TEXT,
-  colo TEXT,                    -- data center the read ran in, logged once an hour
-  ip TEXT                       -- address it went out from, logged with colo
+  colo TEXT,                    -- github:<run id>; until 25.12.2026 the data center the read ran in, once an hour
+  ip TEXT                       -- until 25.12.2026: address it went out from, logged with colo
 );
 CREATE INDEX IF NOT EXISTS runs_source_at ON runs (source, at);
 
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS state (
   at INTEGER
 );
 
--- The whole fact, each time DTEK published a new one.
+-- Until 25.12.2026: the whole fact, each time DTEK published a new one (rows go after 30 days).
 CREATE TABLE IF NOT EXISTS facts (
   at INTEGER NOT NULL,
   source TEXT NOT NULL,
@@ -72,15 +72,16 @@ CREATE TABLE IF NOT EXISTS home (
 CREATE TABLE IF NOT EXISTS edge (
   source TEXT PRIMARY KEY,
   since INTEGER,                -- ms, the reserve has had DTEK's news since then; null while the home service has
-  loop_at INTEGER,              -- ms, the object's next alarm; null while it sleeps
-  read TEXT,                    -- JSON, the object's last good read: house, house_ts, read_at, fact and names (the
+  loop_at INTEGER,              -- until 25.12.2026: ms, the object's next alarm
+  read TEXT,                    -- JSON, the reader's last good read: house, house_ts, read_at, fact and names (the
                                 -- house's groups only), for the pages and the power messages
   power TEXT,                   -- JSON {on, since}, the power at the address as judged here
   power_from INTEGER,           -- ms, the power has been watched here since then; null while the home service does
   page_at INTEGER               -- ms, a stand-in page last asked for its data
 );
 
--- victron (kem's last VRM read), deye (every inverter's last device/latest), deye_token (one of its own), vrm_site.
+-- victron (kem's last VRM read), deye (every inverter's last device/latest), deye_token (one of its own), vrm_site,
+-- reader (the reader on GitHub: worker.js startReader).
 CREATE TABLE IF NOT EXISTS kv (
   name TEXT PRIMARY KEY,
   value TEXT,                   -- JSON

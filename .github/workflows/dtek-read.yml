@@ -1,0 +1,30 @@
+# Reads DTEK for the reserve (edge/reader.py) while the home service is away. dtek-edge starts it and tells it what to
+# read and when to stop. A public log: the reader prints no address and nothing of the house. No `schedule` here:
+# GitHub switches a workflow that has one off after 60 days without a commit, and dtek-edge could not start it then.
+name: dtek-read
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/dtek-read.yml, edge/reader.py, app/dtek/client.py]
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: dtek-read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: grep -E "^(playwright|aiohttp)==" requirements.txt | xargs pip install -q
+      - run: playwright install --with-deps chromium
+      - run: python -m edge.reader
+        env:
+          READER_URL: https://dtek-edge.maksymchuk-vladimir.workers.dev/reader

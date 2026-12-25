@@ -1,11 +1,12 @@
-// dtek-edge: the reserve of dtek-service. It reads the DTEK schedules from a Cloudflare Worker, without a
-// browser, and while the home service is away it messages that service's chats in its place.
+// dtek-edge: the reserve of dtek-service. While the home service is away it has the DTEK schedules read and messages
+// that service's chats in its place.
 //
-// Why no browser is needed: Incapsula challenges only the HTML page. POST /ua/ajax reaches the
-// site, which answers a request without a CSRF token with 400 and sets the Yii2 cookie
-// `_csrf-dtek-<site>`. The cookie is signed, not encrypted, so the token is read from it and
-// masked the way Yii does (random mask + mask XOR token, base64url) for X-CSRF-Token. With an
-// old updateFact the same call also returns the whole schedule (`fact`) and `preset`.
+// Who reads DTEK: a real browser on a GitHub runner (the reader: .github/workflows/dtek-read.yml, edge/reader.py),
+// since Incapsula refuses this Worker's own requests (every one from 16.12.2026 on; until 25.12.2026 the reading was
+// done here). The cron starts it with GITHUB_TOKEN; it asks POST /reader what to read, reads, brings the reads to
+// POST /reader and is told there when to read next or to stop. It proves who it is with GitHub's own signed token
+// (readerClaims), so GitHub keeps neither a key nor the addresses. The repo and its Actions logs are public: the
+// reader prints no address and nothing of the house.
 //
 // While the home service is alive this side does nothing but note what it is told, and wakes no Durable Object
 // (05.11.2026): the account's free Durable Object time and requests are shared with airdanger, whose Poller alone
@@ -17,14 +18,14 @@
 //
 // The turns with the home service (its side is app/edge.py):
 // - DTEK's news (schedules, outage notices). With MODE=live, once a source's last good push is LEASE_MIN old the
-//   cron wakes that source's object (`Watcher`), which reads DTEK every 5 minutes from then on, takes the source
-//   over and sends each read through dtek-brain (the home service's own detector and texts, brain.py) from the last
-//   pushed baseline, to the same chats through the same bot. A home service that is back claims the source
-//   (POST /claim/<source>) before it detects anything and gets the baseline the reserve went on with, so nothing is
-//   sent twice; the object then goes back to sleep. While in charge the reserve also sends today's and tomorrow's
-//   schedules as they are whenever the chats have not seen them yet (taking over, schedules applying again,
-//   tomorrow published with no outages), since the mini app that otherwise shows them is down with the home
-//   service; what the chats were shown is kept apart from the turn (`shown`).
+//   cron starts the reader, which reads DTEK every 5 minutes from then on; the source's object (`Watcher`) takes the
+//   source over with the first read it is brought and sends each through dtek-brain (the home service's own detector
+//   and texts, brain.py) from the last pushed baseline, to the same chats through the same bot. A home service that
+//   is back claims the source (POST /claim/<source>) before it detects anything and gets the baseline the reserve
+//   went on with, so nothing is sent twice; the reader is told to stop at its next call. While in charge the reserve
+//   also sends today's and tomorrow's schedules as they are whenever the chats have not seen them yet (taking over,
+//   schedules applying again, tomorrow published with no outages), since the mini app that otherwise shows them is
+//   down with the home service; what the chats were shown is kept apart from the turn (`shown`).
 // - The power gone or back. The home service sends these while it is alive. Once it has not been heard from at all
 //   for LEASE_MIN (neither a push nor a sign of life), the cron watches the power at each address itself, with no
 //   Durable Object: kem's Victron from VRM every minute, krem's Deye inverter every 90 s (each cron that is 90 s past
@@ -38,14 +39,15 @@
 // through here, the page alone: its requests for data go straight to the home service and cost nothing here. A page
 // goes on to the home service as before; only when that does not answer (the tunnel or the service down) the same
 // page (app/static/<source>.html) comes from here, and, finding the home server down, asks GET /page/<source> here
-// for data dtek-brain builds from the object's last read (in D1): for kem with the Victron as VRM has it and the
+// for data dtek-brain builds from the reader's last read (in D1): for kem with the Victron as VRM has it and the
 // building's Deye inverters, for krem the inverter diagram, with today's grid by tariff and the sun forecast from
 // the home service's last push (and the tariff hours noted here since). A page served here also has the cron and
-// the object read for it for PAGE_WANTED_MS, in case the home service is alive and only the tunnel is down.
+// the reader read for it for PAGE_WANTED_MS, in case the home service is alive and only the tunnel is down.
 //
 // Budget on Workers Free (see README.md): while the home service is alive, no Durable Object time or requests at
-// all; ~2,900 Worker requests and D1 writes a day for the pushes and 1,440 cron runs. While it is away: a read every
-// 5 minutes per source in its object (well under a second each), the VRM and Deye calls in the cron.
+// all; ~2,900 Worker requests and D1 writes a day for the pushes and 1,440 cron runs. While it is away: the
+// reader's call every 5 minutes, a read per source in its object (well under a second each), the VRM and Deye calls
+// in the cron.
 
 import { DurableObject } from "cloudflare:workers";
 // Served as the mini apps while the home service is away (Text modules).
@@ -93,7 +95,7 @@ const ORIGIN_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 const ORIGIN_TIMEOUT_MS = 8 * 1000;
 // The page asks for its data once a minute while the answers carry `reserve`; one dtek-brain call serves it this long.
 const PAGE_CACHE_MS = 20 * 1000;
-// A page served here has the cron and the object read for it this long, and marks itself at most this often.
+// A page served here has the cron and the reader read for it this long, and marks itself at most this often.
 const PAGE_WANTED_MS = 10 * 60 * 1000;
 const PAGE_MARK_MS = 60 * 1000;
 const NO_CACHE = { "cache-control": "no-cache, no-store, must-revalidate" };
@@ -107,8 +109,8 @@ const LEASE_MS = LEASE_MIN * 60 * 1000;
 // A claim goes to the object only once the pushes are this close to the lease (or the reserve has the turn): before
 // that it cannot have taken the source over.
 const CLAIM_MARGIN_MS = 60 * 1000;
-// The object's next alarm is in D1 (`loop_at`); one this far behind means the loop stopped, and the cron restarts it.
-const LOOP_LATE_MS = 2 * 60 * 1000;
+// An alarm this long past never fired: the account's Durable Objects were refused when it was due (04.11.2026).
+const ALARM_LATE_MS = 2 * 60 * 1000;
 // VRM: the GX logs once a minute; a reading older than POWER_FRESH_MS says nothing about the power now.
 const VRM_URL = "https://vrmapi.victronenergy.com/v2";
 const VRM_TIMEOUT_MS = 15 * 1000;
@@ -125,8 +127,7 @@ const DEYE_MIN_GRID_V = 100;
 const DEYE_TOKEN_MARGIN_MS = 24 * 3600 * 1000;
 // As MESSAGE_TTL at home, where power messages keep 6 h.
 const POWER_TTL_MIN = 6 * 60;
-// 5 minutes was the longest interval of the round on 01.11.2026, and reading more often drew no
-// fewer challenges.
+// Minutes between two reads of the reader.
 const INTERVAL_MIN = 5;
 // As EVENT_TTL at home: news not delivered by then is dropped rather than sent stale.
 const MESSAGE_TTL_MIN = 15;
@@ -134,38 +135,41 @@ const MESSAGE_TTL_MIN = 15;
 const SEND_PER_RUN = 3;
 // Where each turn keeps the days the chats were shown as they are (dtek-brain's `shown`).
 const SHOWN = { reserve: "shown", shadow: "shadow_shown" };
-// What the object kept before 05.11.2026 and now lives in D1 or nowhere; dropped once (`layout`).
-const OBSOLETE = ["home", "power", "next_power", "deye_token", "house", "house_ts", "read_at"];
-const LAYOUT = 2;
+// What the object kept before 05.11.2026 and, while it read DTEK itself, before 25.12.2026; dropped once (`layout`).
+const OBSOLETE = [
+  "home", "power", "next_power", "deye_token", "house", "house_ts", "read_at",
+  "cookies", "fact", "names", "strikes", "next_read", "trace_at",
+];
+const LAYOUT = 3;
 // Asked for Eastern Europe; the kem object was still placed in Frankfurt. It stays there either way.
 const LOCATION_HINT = "eeur";
-// Where the object runs and the address it goes out from, logged once an hour.
-const TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
-const TRACE_EVERY_MIN = 60;
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-// Any date before DTEK's current one makes getHomeNum send the whole fact back.
-const NO_FACT = "01.01.2020 00:00";
-const SITE_TIMEOUT_MS = 15 * 1000;
-const TRACE_TIMEOUT_MS = 5 * 1000;
 const TELEGRAM_TIMEOUT_MS = 10 * 1000;
 const KEEP_DAYS = 30;
-// Incapsula's own cookies identify the visitor and survive a CSRF refresh. It sets a session
-// cookie per proxy node (incap_ses_<node>_<site>); only the newest few are kept, or a jar that
-// lives for weeks would grow without end.
-const INCAPSULA_COOKIE = /^(visid_incap|incap_ses)_/;
-const MAX_INCAP_SESSIONS = 4;
-// Minutes a source rests after Incapsula answers with its JS challenge, doubling while it keeps
-// doing so: a challenged visitor that knocks every minute is the one that gets blocked. The next
-// read waits for the longer of this and the interval.
-const BACKOFF_MIN = [2, 4, 8, 15];
-
-// Minutes until the next read after `strikes` challenges in a row.
-export function nextReadMin(strikes) {
-  const rest = strikes ? BACKOFF_MIN[Math.min(strikes, BACKOFF_MIN.length) - 1] : 0;
-  return Math.max(INTERVAL_MIN, rest);
-}
+// The reader's workflow, and what GitHub's signed token must say of the run that calls POST /reader.
+const GITHUB_API = "https://api.github.com/repos/Comeodore/DtekParser/actions/workflows/dtek-read.yml/dispatches";
+const GITHUB_TIMEOUT_MS = 10 * 1000;
+const READER_ISSUER = "https://token.actions.githubusercontent.com";
+const READER_CLAIMS = {
+  iss: READER_ISSUER,
+  aud: "dtek-edge",
+  repository_id: "1124390949",
+  ref: "refs/heads/main",
+  workflow_ref: "Comeodore/DtekParser/.github/workflows/dtek-read.yml@refs/heads/main",
+};
+// GitHub's signing keys by id, held in this isolate; an unknown id has them fetched anew at most this often.
+const READER_KEYS = { at: 0, byId: new Map() };
+const READER_KEYS_MS = 60 * 1000;
+// A runner is up and calls within a minute; one not heard from this long after its start is started again.
+const READER_START_MS = 4 * 60 * 1000;
+// A round over both sites with every timeout run out takes under 5 minutes.
+const READER_ROUND_MS = 6 * 60 * 1000;
+// One run reads this long at most, then the next begins (GitHub ends a job after 6 hours).
+const READER_MAX_MS = 2 * 3600 * 1000;
+// With the home service alive, one read of both every 6 hours at this minute shows that the reserve still can.
+const CHECK_EVERY_H = 6;
+const CHECK_MINUTE = 17;
+// Minutes without a reader after a round that failed, longer while they go on. The next runs on another address.
+const BACKOFF_MIN = [5, 5, 8, 15];
 
 function modeOf(env) {
   return env.MODE === "live" || env.MODE === "test" ? env.MODE : "off";
@@ -189,9 +193,9 @@ function json(text) {
 
 // D1 holds what the stateless side needs, so that nothing wakes an object while the home service is alive:
 // `home` the home service's last push per source (at: the last good one, alive_at: the last of any kind), `edge` the
-// reserve's own per source (since: it has DTEK's news since then; loop_at: its object's next alarm; read: the object's
-// last good read; power, power_from: the power as judged here, and since when it is watched here; page_at: a page
-// last served), and `kv` the Victron and Deye readings and Deye's token.
+// reserve's own per source (since: it has DTEK's news since then; read: the reader's last good read; power,
+// power_from: the power as judged here, and since when it is watched here; page_at: a page last served), and `kv`
+// the Victron and Deye readings, Deye's token and the reader's state (`reader`, see startReader).
 function parseHome(row) {
   if (!row) return null;
   return { at: row.at ?? null, alive_at: row.alive_at ?? null, body: json(row.body) || {} };
@@ -235,7 +239,7 @@ function putKv(env, name, value, now) {
 
 const pageWanted = (edge, now) => Boolean(edge?.page_at && now - edge.page_at < PAGE_WANTED_MS);
 
-// Whether a source's object must read DTEK: always with MODE=test; otherwise while the reserve has the turn, while
+// Whether DTEK must be read for a source: always with MODE=test; otherwise while the reserve has the turn, while
 // the home service has pushed no good cycle for the lease, and while a page served here is wanted. A home service
 // never heard from (no `home` row: a new D1, as at the deploy of 05.11.2026) is not taken for one away. Never while
 // PAUSED.
@@ -244,7 +248,7 @@ function readsWanted(env, home, edge, now) {
   if (modeOf(env) === "test" || edge.since) return true;
   if (home?.at && now - home.at >= LEASE_MS) return true;
   // A page served here while the home service pushes (only the tunnel down): its pushed snapshot is the page's
-  // (pageBody), so the object need not read DTEK for it.
+  // (pageBody), so DTEK need not be read for it.
   return pageWanted(edge, now) && !home?.body?.snapshot;
 }
 
@@ -260,84 +264,6 @@ function pushedFresh(home, key, now) {
   return items.length > 0 && items.every((item) => now - Number(item.collectionTime) * 1000 < POWER_FRESH_MS);
 }
 
-// Cookie jar is name -> raw value, newest last; Max-Age=0 or a past Expires removes the cookie.
-export function merge(jar, response) {
-  for (const line of response.headers.getSetCookie()) {
-    const [pair, ...attrs] = line.split(";");
-    const eq = pair.indexOf("=");
-    const name = pair.slice(0, eq).trim();
-    const value = pair.slice(eq + 1).trim();
-    const gone = attrs.some((attr) => {
-      const [key, val = ""] = attr.split("=").map((s) => s.trim());
-      if (/^max-age$/i.test(key)) return Number(val) <= 0;
-      if (/^expires$/i.test(key)) return Date.parse(val) < Date.now();
-      return false;
-    });
-    delete jar[name];
-    if (!gone && value) jar[name] = value;
-  }
-  const sessions = Object.keys(jar).filter((name) => name.startsWith("incap_ses_"));
-  for (const name of sessions.slice(0, -MAX_INCAP_SESSIONS)) delete jar[name];
-}
-
-// Incapsula's JS challenge instead of the site's answer.
-export function isChallenge(answer) {
-  return !answer.json && answer.text.includes("_Incapsula_Resource");
-}
-
-function cookieHeader(jar) {
-  return Object.entries(jar)
-    .map(([name, value]) => `${name}=${value}`)
-    .join("; ");
-}
-
-// Yii's cookie holds `<hmac>a:2:{i:0;s:N:"_csrf-...";i:1;s:32:"<token>";}`; the header wants
-// the token masked: base64url(mask + (mask XOR token)).
-export function csrfToken(jar) {
-  const name = Object.keys(jar).find((key) => key.startsWith("_csrf"));
-  if (!name) return null;
-  const match = decodeURIComponent(jar[name]).match(/s:\d+:"([^"]+)";\}$/);
-  if (!match) return null;
-  const token = new TextEncoder().encode(match[1]);
-  const mask = crypto.getRandomValues(new Uint8Array(token.length));
-  const masked = new Uint8Array(token.length * 2);
-  masked.set(mask);
-  token.forEach((byte, i) => {
-    masked[token.length + i] = mask[i] ^ byte;
-  });
-  return btoa(String.fromCharCode(...masked)).replace(/\+/g, "-").replace(/\//g, "_");
-}
-
-// The request discon-schedule.js sends: jQuery form encoding, X-Requested-With, X-CSRF-Token.
-async function getHomeNum(site, jar, fields, token) {
-  const body = new URLSearchParams({ method: "getHomeNum" });
-  fields.forEach(([name, value], i) => {
-    body.append(`data[${i}][name]`, name);
-    body.append(`data[${i}][value]`, value);
-  });
-  const headers = {
-    "user-agent": UA,
-    accept: "application/json, text/javascript, */*; q=0.01",
-    "accept-language": "uk-UA,uk;q=0.9",
-    "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
-    "x-requested-with": "XMLHttpRequest",
-    origin: site,
-    referer: `${site}/ua/shutdowns`,
-    cookie: cookieHeader(jar),
-  };
-  if (token) headers["x-csrf-token"] = token;
-  return within(SITE_TIMEOUT_MS, async (signal) => {
-    const response = await fetch(`${site}/ua/ajax`, { method: "POST", body, headers, redirect: "manual", signal });
-    merge(jar, response);
-    const text = await response.text();
-    let json = null;
-    try {
-      json = JSON.parse(text);
-    } catch {}
-    return { status: response.status, iinfo: response.headers.get("x-iinfo"), json, text };
-  });
-}
-
 // Runs `fn(signal)` with a deadline. Not AbortSignal.timeout: its timer runs on after the answer
 // came and keeps the Durable Object awake, and billed, until it fires (15 s a read on 02.11.2026).
 async function within(ms, fn) {
@@ -348,31 +274,6 @@ async function within(ms, fn) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-// Where this object runs and the address it goes out from, from Cloudflare's own trace page.
-async function readTrace() {
-  try {
-    const text = await within(TRACE_TIMEOUT_MS, async (signal) => (await fetch(TRACE_URL, { signal })).text());
-    const field = (name) => (text.match(new RegExp(`^${name}=(.*)$`, "m")) || [])[1] || null;
-    return { colo: field("colo"), ip: field("ip") };
-  } catch {
-    return { colo: null, ip: null };
-  }
-}
-
-// Only the house's groups go to dtek-brain: the whole fact has some 60, and parsing them all costs CPU. The
-// names keep one entry when none of the house's groups has a name, so that brain still sees names it lacks, as
-// the home service does.
-export function forHouse(fact, names, groups) {
-  const keep = new Set(groups);
-  const only = (byGroup) => Object.fromEntries(Object.entries(byGroup || {}).filter(([group]) => keep.has(group)));
-  const data = Array.isArray(fact.data)
-    ? fact.data
-    : Object.fromEntries(Object.entries(fact.data || {}).map(([day, byGroup]) => [day, only(byGroup)]));
-  let houseNames = only(names);
-  if (!Object.keys(houseNames).length && Object.keys(names || {}).length) houseNames = { "-": "-" };
-  return { fact: { ...fact, data }, names: houseNames };
 }
 
 // One message through the Bot API, as the home service's TelegramGateway sends it. The token is in the URL, so
@@ -413,50 +314,127 @@ function nextSend(outbox, now) {
   return Math.min(...outbox.map((item) => Math.max(item.next || 0, now)));
 }
 
-// One source, awake only while it is wanted (readsWanted) or has messages to send. It reads, then sets its alarm for
-// the next read; with nothing left to do it sets none and sleeps until the cron wakes it. The cookies, the fact, the
-// challenge streak and the reserve's turn live in its own storage, so the site sees one visitor from the first read
-// on; a new object starts as a new visitor.
+// GitHub's token of a run of the reader (its claims), or null for anything else.
+async function readerClaims(request, now) {
+  const [, head, body, signature] = (request.headers.get("authorization") || "").match(/^Bearer ([\w-]+)\.([\w-]+)\.([\w-]+)$/) || [];
+  if (!head) return null;
+  try {
+    const key = await readerKey(json(new TextDecoder().decode(fromBase64url(head)))?.kid, now);
+    const signed = new TextEncoder().encode(`${head}.${body}`);
+    if (!key || !(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, fromBase64url(signature), signed))) return null;
+    const claims = json(new TextDecoder().decode(fromBase64url(body)));
+    const right = Object.entries(READER_CLAIMS).every(([name, value]) => claims[name] === value);
+    return right && claims.exp * 1000 > now ? claims : null;
+  } catch (e) {
+    console.warn(`reader: token not checked: ${e}`);
+    return null;
+  }
+}
+
+const fromBase64url = (text) =>
+  Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
+
+async function readerKey(id, now) {
+  if (!READER_KEYS.byId.has(id) && now - READER_KEYS.at >= READER_KEYS_MS) {
+    const { keys } = await within(GITHUB_TIMEOUT_MS, async (signal) =>
+      (await fetch(`${READER_ISSUER}/.well-known/jwks`, { signal })).json(),
+    );
+    const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+    READER_KEYS.byId = new Map(
+      await Promise.all(
+        keys
+          .filter((jwk) => jwk.kty === "RSA")
+          .map(async (jwk) => [jwk.kid, await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"])]),
+      ),
+    );
+    READER_KEYS.at = now;
+  }
+  return READER_KEYS.byId.get(id);
+}
+
+// Starts the reader. `kv.reader`: busy_until: no other is started before then; run, began: the run last heard from,
+// and since when; strikes: rounds failed in a row.
+async function startReader(env, reader, now) {
+  let error = env.GITHUB_TOKEN ? null : "GITHUB_TOKEN is not set";
+  if (!error) {
+    try {
+      const response = await within(GITHUB_TIMEOUT_MS, (signal) =>
+        fetch(GITHUB_API, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${env.GITHUB_TOKEN}`,
+            accept: "application/vnd.github+json",
+            "x-github-api-version": "2022-11-28",
+            "user-agent": "dtek-edge",
+          },
+          body: JSON.stringify({ ref: "main" }),
+          signal,
+        }),
+      );
+      const text = await response.text();
+      if (!response.ok) error = `HTTP ${response.status}: ${text.slice(0, 120)}`;
+    } catch (e) {
+      error = String(e).slice(0, 120);
+    }
+  }
+  if (error) console.error(`reader: not started: ${error}`);
+  await putKv(env, "reader", { ...reader, busy_until: now + READER_START_MS, error }, now).run();
+}
+
+// POST /reader. A run's first call, with no reads, is told what to read: the sources wanted, or all of them when none
+// is (a check). Each later one brings a round of reads and is told when to read again (`next_s`), or to stop (null):
+// when nothing is wanted any more, after READER_MAX_MS, or once a read failed. Whoever is refused does not ask again:
+// the next reader comes later, from another address.
+async function readerCall(env, run, body, now) {
+  const reads = (body.reads || []).filter((read) => WATCHED.includes(read.source));
+  for (const read of reads) await watcher(env, read.source).accept(read.source, read, run);
+  const { homes, edges, kv } = await allRows(env);
+  const wanted = WATCHED.filter((source) => readsWanted(env, homes[source], edges[source] || {}, now));
+  const reader = { run, began: kv.reader?.run === run ? kv.reader.began : now, strikes: kv.reader?.strikes || 0 };
+  let next = null;
+  let busy = 0;
+  if (env.PAUSED === "1") {
+    // Nothing is read.
+  } else if (!reads.length) {
+    next = 0;
+  } else if (reads.some((read) => !read.ok)) {
+    reader.strikes += 1;
+    busy = BACKOFF_MIN[Math.min(reader.strikes, BACKOFF_MIN.length) - 1] * 60 * 1000;
+  } else {
+    reader.strikes = 0;
+    if (wanted.length && now - reader.began < READER_MAX_MS) next = INTERVAL_MIN * 60 * 1000;
+  }
+  if (next) {
+    // Read for a page while the home service is still in charge: the next read comes no later than its lease running
+    // out, so that the takeover is not a whole interval late.
+    for (const source of wanted) {
+      const lease = (homes[source]?.at || 0) + LEASE_MS;
+      if (!edges[source]?.since && lease > now) next = Math.min(next, lease + 2000 - now);
+    }
+  }
+  if (next !== null) busy = next + READER_ROUND_MS;
+  await putKv(env, "reader", { ...reader, busy_until: now + busy }, now).run();
+  const sources = (wanted.length ? wanted : WATCHED).map((source) => ({
+    source,
+    url: `${SOURCES[source].site}/ua/shutdowns`,
+    ...address(env, source),
+  }));
+  return next === null ? { next_s: null } : { next_s: Math.round(next / 1000), sources };
+}
+
+// One source, awake only while it takes a read from the reader or has messages to send. The reserve's turn, what the
+// chats were shown and the messages live in its own storage.
 export class Watcher extends DurableObject {
   mode() {
     return modeOf(this.env);
   }
 
-  // The next alarm, in D1 for the cron (null: asleep). A failure here must not fail the alarm, which would be retried.
-  async marked(source, at) {
-    try {
-      await setEdge(this.env, source, { loop_at: at }).run();
-    } catch (e) {
-      console.warn(`${source}: loop_at not kept: ${e}`);
-    }
-  }
-
-  // Called by the cron while the object is wanted and its loop is not running: starts it.
-  async ensure(source) {
-    const got = await this.ctx.storage.get(["source", "layout"]);
-    if (got.get("source") !== source) await this.ctx.storage.put("source", source);
-    if (got.get("layout") !== LAYOUT) {
-      await this.ctx.storage.delete(OBSOLETE);
-      await this.ctx.storage.put("layout", LAYOUT);
-    }
-    // An alarm long past never fired: the account's Durable Objects were refused when it was due (04.11.2026, 23:50
-    // UTC, and it still stood at 01:40).
+  // Has the alarm send the queued messages, if there are any.
+  async wakeToSend() {
+    const at = nextSend(await this.ctx.storage.get("outbox"), Date.now() + 500);
+    if (at === null) return;
     const alarm = await this.ctx.storage.getAlarm();
-    if (alarm !== null && alarm > Date.now() - LOOP_LATE_MS) {
-      await this.marked(source, alarm);
-      return "running";
-    }
-    const at = Date.now() + 1000;
-    await this.ctx.storage.setAlarm(at);
-    await this.marked(source, at);
-    return alarm === null ? "armed" : `re-armed (its alarm was for ${iso(alarm)})`;
-  }
-
-  // Ends the loop; the cron calls it while the PAUSED variable is "1".
-  async stop(source) {
-    await this.ctx.storage.deleteAlarm();
-    await this.marked(source, null);
-    return "stopped";
+    if (alarm === null || alarm > at || alarm < Date.now() - ALARM_LATE_MS) await this.ctx.storage.setAlarm(at);
   }
 
   // POST /claim/<source>, passed on while this object may have the turn: the home service is back and about to
@@ -480,23 +458,18 @@ export class Watcher extends DurableObject {
 
   // The power messages the cron judged while the home service is away, sent in order with DTEK's news.
   async enqueue(source, items) {
-    if ((await this.ctx.storage.get("source")) !== source) await this.ctx.storage.put("source", source);
     const outbox = (await this.ctx.storage.get("outbox")) || [];
     outbox.push(...items);
-    await this.ctx.storage.put("outbox", outbox);
-    const at = Date.now() + 500;
-    const alarm = await this.ctx.storage.getAlarm();
-    if (alarm === null || alarm > at) {
-      await this.ctx.storage.setAlarm(at);
-      await this.marked(source, at);
-    }
+    await this.ctx.storage.put({ source, outbox });
+    await this.wakeToSend();
     return { queued: items.length };
   }
 
   // POST /status/<source>: what this side knows, for checks; never a token.
   async status(source) {
-    const got = await this.ctx.storage.get(["reserve", "shadow", "outbox", "strikes", "next_read", "fact_update", "fact", "shown", "shadow_shown"]);
+    const got = await this.ctx.storage.get(["reserve", "shadow", "outbox", "fact_update", "shown", "shadow_shown"]);
     const { home, edge } = await rowsFor(this.env, source);
+    const reader = await this.env.DB.prepare("SELECT value FROM kv WHERE name = 'reader'").first();
     const now = Date.now();
     const push = home?.body || {};
     const ago = (ms) => (ms ? Math.round((now - ms) / 1000) : null);
@@ -522,11 +495,8 @@ export class Watcher extends DurableObject {
       shadow_shown: (got.get("shadow_shown") || []).map((d) => d.date),
       outbox: (got.get("outbox") || []).length,
       alarm: await this.ctx.storage.getAlarm(),
-      loop_at: edge.loop_at || null,
-      strikes: got.get("strikes") || 0,
-      next_read: got.get("next_read") || null,
+      reader: json(reader?.value),
       fact_update: got.get("fact_update") || null,
-      fact_kept: Boolean(got.get("fact")),
       read_at: json(edge.read)?.read_at || null,
       power: json(edge.power),
       power_watched_from: edge.power_from || null,
@@ -535,7 +505,7 @@ export class Watcher extends DurableObject {
   }
 
   // POST /test/<source>, MODE=test only: the shadow reserve forgets what the home service has seen ("days",
-  // "outage" or "all") or the schedules it showed ("shown", also in "all") and reads at once, so the read
+  // "outage" or "all") or the schedules it showed ("shown", also in "all"), so the reader's next read
   // reports it to TEST_CHAT_ID as news.
   async test(source, body) {
     if (this.mode() !== "test") return { error: "MODE is not test" };
@@ -545,185 +515,80 @@ export class Watcher extends DurableObject {
     if (body.forget === "days" || body.forget === "all") Object.assign(baseline, { days: [], absent: {} });
     if (body.forget === "outage" || body.forget === "all") Object.assign(baseline, { outage: null, clear_streak: 0 });
     if (body.forget === "shown" || body.forget === "all") await this.ctx.storage.delete("shadow_shown");
-    await this.ctx.storage.put({ source, shadow: { since: Date.now(), baseline, queued: 0 }, next_read: 0 });
-    await this.ctx.storage.setAlarm(Date.now() + 500);
+    await this.ctx.storage.put({ source, shadow: { since: Date.now(), baseline, queued: 0 } });
     return { ok: true, forgot: body.forget || "nothing" };
   }
 
+  // Messages get runs of their own: a read and a few messages in one could pass the 10 ms of CPU.
   async alarm() {
     const source = await this.ctx.storage.get("source");
-    if (!source) return;
-    if (this.env.PAUSED === "1") {
-      await this.marked(source, null);
-      return;
-    }
-    const { home, edge } = await rowsFor(this.env, source);
-    const reads = readsWanted(this.env, home, edge, Date.now());
-    let nextRead = (await this.ctx.storage.get("next_read")) || 0;
+    if (!source || this.env.PAUSED === "1") return;
     try {
-      if (reads && Date.now() >= nextRead) {
-        const strikes = await this.read(source);
-        nextRead = Date.now() + nextReadMin(strikes) * 60 * 1000;
-      } else {
-        // Messages get runs of their own: a read and a few messages in one could pass the 10 ms of CPU.
-        await this.send(source, home);
-      }
+      await this.send(source, (await rowsFor(this.env, source)).home);
     } catch (e) {
       console.error(`${source}: ${e}`);
-      if (nextRead <= Date.now()) nextRead = Date.now() + INTERVAL_MIN * 60 * 1000;
-    } finally {
-      // Reading while the home service is still in charge (for a page): the next read comes no later than its lease
-      // running out, so that the takeover is not a whole interval late (04:04 instead of 04:01 in the test of
-      // 05.11.2026).
-      if (reads && !edge.since && home?.at && home.at + LEASE_MS > Date.now()) {
-        nextRead = Math.min(nextRead, home.at + LEASE_MS + 2000);
-      }
-      await this.ctx.storage.put("next_read", nextRead);
-      const send = nextSend(await this.ctx.storage.get("outbox"), Date.now() + 1000);
-      const at = Math.min(reads ? nextRead : Infinity, send ?? Infinity);
-      if (at === Infinity) {
-        await this.marked(source, null);
-        console.log(`${source}: nothing to do, asleep until the cron wakes it`);
-      } else {
-        // An alarm wants a time ahead.
-        const next = Math.max(at, Date.now() + 1000);
-        await this.ctx.storage.setAlarm(next);
-        await this.marked(source, next);
-      }
+      await this.ctx.storage.setAlarm(Date.now() + 60 * 1000);
+      return;
     }
+    await this.wakeToSend();
   }
 
-  // One read, logged to D1, its house and the house's part of the fact kept there for the pages and the power
-  // messages. Returns the challenges in a row so far.
-  async read(source) {
-    const { site } = SOURCES[source];
-    const where = address(this.env, source);
-    const saved = await this.ctx.storage.get(["cookies", "fact_update", "fact", "names", "strikes", "trace_at"]);
-    const started = Date.now();
-    const row = { at: started, source, interval: INTERVAL_MIN, ok: 0, stage: "cookies", refreshed: 0, challenged: 0, fact_changed: 0 };
-    const traceDue = started - (saved.get("trace_at") || 0) >= TRACE_EVERY_MIN * 60 * 1000;
-    const traceRead = traceDue ? readTrace() : null;
-    const jar = saved.get("cookies") || {};
-    // Without the whole fact kept, ask for it again: dtek-brain needs it on every read.
-    let fact = saved.get("fact") || null;
-    let names = saved.get("names") || {};
-    let factUpdate = fact ? saved.get("fact_update") || null : null;
-    let strikes = saved.get("strikes") || 0;
-    let fresh = false;
-    let answer = null;
-    let house = null;
-
-    const challenge = (reply) => {
-      row.challenged = 1;
-      throw new Error(`Incapsula challenge (HTTP ${reply.status})`);
+  // One read of the reader (edge/reader.py): logged to D1, a good one kept there for the pages and the power messages.
+  async accept(source, read, run) {
+    const got = await this.ctx.storage.get(["fact_update", "layout"]);
+    if (got.get("layout") !== LAYOUT) {
+      await this.ctx.storage.delete(OBSOLETE);
+      await this.ctx.storage.put("layout", LAYOUT);
+    }
+    const row = {
+      at: read.at,
+      source,
+      interval: INTERVAL_MIN,
+      ok: read.ok ? 1 : 0,
+      refreshed: 0,
+      challenged: read.http === 403 ? 1 : 0,
+      http: read.http,
+      iinfo: read.iinfo?.slice(0, 100),
+      ms: read.ms,
+      fact_changed: 0,
+      error: read.error?.slice(0, 300),
+      colo: `github:${run}`,
     };
-    // A request without a token: the 400 it gets carries a fresh CSRF cookie. Only the site's
-    // cookies go; Incapsula's stay, so this is the same visitor and not a new one.
-    const refresh = async () => {
-      row.stage = "cookies";
-      row.refreshed = 1;
-      for (const name of Object.keys(jar)) if (!INCAPSULA_COOKIE.test(name)) delete jar[name];
-      const first = await getHomeNum(site, jar, [["street", ""]], null);
-      row.http = first.status;
-      row.iinfo = first.iinfo;
-      if (isChallenge(first)) challenge(first);
-      const token = csrfToken(jar);
-      if (!token) throw new Error(`no CSRF cookie (HTTP ${first.status}): ${first.text.slice(0, 80)}`);
-      return token;
-    };
-
-    try {
-      const fields = [
-        ...(where.city ? [["city", where.city]] : []),
-        ["street", where.street],
-        ["updateFact", factUpdate || NO_FACT],
-      ];
-      let token = csrfToken(jar) || (await refresh());
-      row.stage = "getHomeNum";
-      let reply = await getHomeNum(site, jar, fields, token);
-      // A token the site rejected gets one new cookie. A challenge does not: asking again at once
-      // only makes it worse.
-      if (!reply.json && !isChallenge(reply) && !row.refreshed) {
-        token = await refresh();
-        row.stage = "getHomeNum";
-        reply = await getHomeNum(site, jar, fields, token);
-      }
-      row.http = reply.status;
-      row.iinfo = reply.iinfo;
-      if (isChallenge(reply)) challenge(reply);
-      answer = reply.json;
-      if (!answer) throw new Error(`not JSON (HTTP ${reply.status}): ${reply.text.slice(0, 80)}`);
-      if (answer.result !== true) throw new Error(`result=${answer.result}: ${String(answer.text || "").slice(0, 80)}`);
-
-      row.stage = "parse";
-      house = answer.data && answer.data[where.building];
-      if (!house) throw new Error(`house ${where.building} is not in the answer`);
-      row.groups = (house.sub_type_reason || []).join(",");
+    const writes = [];
+    if (read.ok) {
+      const { house } = read;
       const reason = String(house.sub_type || "").trim();
       const start = String(house.start_date || "").trim();
       const end = String(house.end_date || "").trim();
-      // Same test the site uses to show a notice instead of "no outage".
-      row.outage = reason || start || end ? `${start}|${end}` : "";
-      row.notice = reason ? `${house.type || ""}:${reason}`.slice(0, 120) : null;
-      row.updated_ts = answer.updateTimestamp ? String(answer.updateTimestamp) : null;
-      if (answer.fact && typeof answer.fact === "object") {
-        row.fact_changed = answer.fact.update !== factUpdate ? 1 : 0;
-        fact = answer.fact;
-        factUpdate = fact.update;
-        if (answer.preset && typeof answer.preset.sch_names === "object") names = answer.preset.sch_names || {};
-        fresh = true;
-      }
-      if (!fact) throw new Error("no fact kept and none in the answer");
-      row.fact_update = factUpdate;
-      row.ok = 1;
-      row.stage = "done";
-    } catch (e) {
-      row.error = String(e).slice(0, 300);
+      Object.assign(row, {
+        groups: (house.sub_type_reason || []).join(","),
+        // Same test the site uses to show a notice instead of "no outage".
+        outage: reason || start || end ? `${start}|${end}` : "",
+        notice: reason ? `${house.type || ""}:${reason}`.slice(0, 120) : null,
+        updated_ts: read.house_ts,
+        fact_update: read.fact.update,
+        fact_changed: read.fact.update !== got.get("fact_update") ? 1 : 0,
+      });
+      await this.ctx.storage.put({ source, fact_update: read.fact.update });
+      Object.assign(row, await this.turn(source, read));
+      const kept = { house, house_ts: read.house_ts, read_at: read.at, fact: read.fact, names: read.names };
+      writes.push(setEdge(this.env, source, { read: JSON.stringify(kept) }));
     }
-    row.ms = Date.now() - started;
-    if (row.challenged) strikes += 1;
-    else if (row.ok) strikes = 0;
-
-    await this.ctx.storage.put({
-      cookies: jar,
-      fact_update: factUpdate,
-      strikes,
-      ...(fresh ? { fact, names } : {}),
-      ...(traceDue ? { trace_at: started } : {}),
-    });
-    const kept = row.ok ? forHouse(fact, names, house.sub_type_reason || []) : null;
-    if (row.ok) Object.assign(row, await this.turn(source, where.building, answer, house, fact, kept, started));
-    if (traceRead) Object.assign(row, await traceRead);
-    if (row.iinfo) row.iinfo = row.iinfo.slice(0, 100);
-
     const columns = Object.keys(row);
-    const writes = [
+    writes.push(
       this.env.DB.prepare(`INSERT INTO runs (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).bind(
         ...columns.map((c) => row[c] ?? null),
       ),
-    ];
-    if (row.ok) {
-      const read = { house, house_ts: answer.updateTimestamp || null, read_at: started, fact: kept.fact, names: kept.names };
-      writes.push(setEdge(this.env, source, { read: JSON.stringify(read) }));
-    }
-    if (fresh && row.fact_changed) {
-      writes.push(
-        this.env.DB.prepare("INSERT INTO facts (at, source, fact_update, body) VALUES (?, ?, ?, ?)").bind(
-          started,
-          source,
-          factUpdate,
-          JSON.stringify(fact),
-        ),
-      );
-    }
+    );
     await this.env.DB.batch(writes);
-    return strikes;
+    await this.wakeToSend();
   }
 
   // The reserve's part of a good read: nothing while the home service is in charge; otherwise the read goes
   // through dtek-brain and its texts into the outbox. No claim gets in between, so a home service that comes back
   // sees the baseline of exactly what was queued. Returns what the run logs.
-  async turn(source, building, answer, house, fact, kept, now) {
+  async turn(source, { house, house_ts, fact, names, at: now }) {
+    const { building } = address(this.env, source);
     const mode = this.mode();
     if (mode === "off") return { mode };
     if (mode === "test" && !this.env.TEST_CHAT_ID) return { mode, error: "TEST_CHAT_ID is not set" };
@@ -768,9 +633,9 @@ export class Watcher extends DurableObject {
               source,
               now,
               building,
-              answer: { result: true, data: { [building]: house }, updateTimestamp: answer.updateTimestamp },
-              fact: kept.fact,
-              names: kept.names,
+              answer: { result: true, data: { [building]: house }, updateTimestamp: house_ts },
+              fact,
+              names,
               baseline: state ? state.baseline : push.baseline,
               fingerprint: push.fingerprint,
               lang: push.lang,
@@ -1107,7 +972,7 @@ async function watchPower(env, now, homes, edges, kv) {
 
 // One source's power while it is watched here. A turn starts from the home service's last state (none: the first
 // look only sets it, marked `first`, since when it began is not known); a change is worded by dtek-brain with the
-// schedule of the object's last read, or of the home service's last baseline when that is newer.
+// schedule of the reader's last read, or of the home service's last baseline when that is newer.
 async function judgePower(env, source, home, edge, observed, now, writes) {
   const push = home?.body || {};
   let state = json(edge.power);
@@ -1187,7 +1052,7 @@ export function newerItems(...lists) {
 }
 
 // The mini app's data while the home service's own is down (GET /page/<source>, which the page asks once the home
-// server does not answer): dtek-brain's page from the newer of the object's last good read and the home service's
+// server does not answer): dtek-brain's page from the newer of the reader's last good read and the home service's
 // last push (its snapshot), with the Victron and the Deye inverters where the source has them (each the newer of the
 // reserve's read and the home service's), and for the inverter diagram today's grid by tariff and the sun forecast
 // (noteGridDay), all from D1. A JSON string, or null before either has read DTEK.
@@ -1248,7 +1113,7 @@ async function pageBody(env, source, now) {
 
 // A request for a mini app's page (the routes cover `/<source>` alone): to the home service as always; while that
 // does not answer, the same page from here, which then asks GET /page/<source> for its data
-// (app/static/<source>.html). Served from here, the page is marked wanted, so the cron and the object read for it
+// (app/static/<source>.html). Served from here, the page is marked wanted, so the cron and the reader read for it
 // for PAGE_WANTED_MS (in case the home service is alive and only the tunnel is down); only this marks it, so
 // nothing on workers.dev can wake a read.
 async function standIn(request, env, source) {
@@ -1388,24 +1253,21 @@ async function prune(env, now) {
 }
 
 export default {
-  // Every minute, from D1 alone while the home service is alive: wakes a source's object when it must read DTEK and
-  // its loop is not running, and watches the power while the home service is away.
+  // Every minute, from D1 alone while the home service is alive: starts the reader when DTEK must be read and none is
+  // at it, and watches the power while the home service is away.
   async scheduled(controller, env) {
     const now = Date.now();
+    const at = new Date(controller.scheduledTime);
     const { homes, edges, kv } = await allRows(env);
-    for (const source of WATCHED) {
-      const edge = edges[source] || {};
+    const wanted = WATCHED.filter((source) => readsWanted(env, homes[source], edges[source] || {}, now));
+    const check = env.PAUSED !== "1" && at.getUTCHours() % CHECK_EVERY_H === 0 && at.getUTCMinutes() === CHECK_MINUTE;
+    if ((wanted.length || check) && !(kv.reader?.busy_until > now)) {
+      const pushed = (source) => (homes[source]?.at ? `${Math.round((now - homes[source].at) / 1000)} s ago` : "never");
+      console.warn(`reader: started ${wanted.length ? `for ${wanted.map((s) => `${s} (last good push ${pushed(s)})`).join(", ")}` : "as a check"}`);
       try {
-        if (env.PAUSED === "1") {
-          if (edge.loop_at) console.warn(`${source}: ${await watcher(env, source).stop(source)}`);
-          continue;
-        }
-        if (!readsWanted(env, homes[source], edge, now) || edge.loop_at > now - LOOP_LATE_MS) continue;
-        const result = await watcher(env, source).ensure(source);
-        const at = homes[source]?.at;
-        console.warn(`${source}: the object woken (${result}); the last good push ${at ? Math.round((now - at) / 1000) + " s ago" : "never"}`);
+        await startReader(env, kv.reader || {}, now);
       } catch (e) {
-        console.error(`${source}: ${e}`);
+        console.error(`reader: ${e}`);
       }
     }
     if (env.PAUSED !== "1") {
@@ -1415,18 +1277,23 @@ export default {
         console.error(`power: ${e}`);
       }
     }
-    const at = new Date(controller.scheduledTime);
     if (at.getUTCHours() === 3 && at.getUTCMinutes() === 0) await prune(env, now);
   },
 
   // The mini apps' pages (standIn) and their data (GET /page/<source>), and the home service's side of the turns
-  // (app/edge.py), with EDGE_KEY: POST /home|claim|status|test/<source>.
+  // (app/edge.py), with EDGE_KEY: POST /home|claim|status|test/<source>. POST /reader is the reader's (readerCall).
   async fetch(request, env) {
     const url = new URL(request.url);
     const page = pageSource(url);
     if (page) return standIn(request, env, page);
     const data = url.pathname.match(/^\/page\/([a-z]+)$/);
     if (request.method === "GET" && data && SOURCES[data[1]]?.html) return pageData(env, data[1]);
+    if (request.method === "POST" && url.pathname === "/reader") {
+      const now = Date.now();
+      const claims = await readerClaims(request, now);
+      if (!claims) return new Response("unauthorized", { status: 401 });
+      return Response.json(await readerCall(env, claims.run_id, (await request.json().catch(() => null)) || {}, now));
+    }
     const match = url.pathname.match(/^\/(home|claim|status|test)\/([a-z]+)$/);
     if (request.method !== "POST" || !match || !SOURCES[match[2]]) return new Response("not found", { status: 404 });
     if (!authorized(request, env)) return new Response("unauthorized", { status: 401 });
