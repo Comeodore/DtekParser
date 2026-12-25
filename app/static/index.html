@@ -32,6 +32,10 @@
             --text-night: #9a98ff;
             --text-warn: #ff9f0a;
             --hub-node-bg: rgba(127, 127, 127, 0.14);
+            --hairline: rgba(127, 127, 127, 0.18);
+            --off-soft: #ff6961;
+            --ribbon-on: #34c759;
+            --ribbon-off: rgba(255, 105, 97, 0.6);
             --radius-lg: 14px;
             --radius-md: 10px;
             --radius-sm: 6px;
@@ -48,6 +52,8 @@
             --text-night: #5856d6;
             /* The headline's green is large text on a green tint: the bright one washes out on white. */
             --power-title-on: #248a3d;
+            --off-soft: #d0342c;
+            --ribbon-off: rgba(208, 52, 44, 0.45);
         }
 
         * {
@@ -518,6 +524,109 @@
         .inverter.stale .hub { opacity: 0.5; }
         .inverter.stale .inverter-time { color: var(--text-warn); }
 
+        /* kem's typeface: the Latin and Cyrillic of WenQuanYi Zen Hei 0.9.45 (GPL-2 with the font embedding
+           exception), 11 KB, made with pyftsubset; see README. It has one weight, declared for all of them so
+           that no browser thickens it by itself. */
+        @font-face {
+            font-family: 'Kem Zen Hei';
+            font-weight: 100 900;
+            src: url(data:font/woff2;base64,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) format('woff2');
+        }
+        body.kem { font-family: 'Kem Zen Hei', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+
+        /* kem: the power now, what comes next, the batteries, and each day as a ribbon. */
+        .kem #statusCard, body:not(.kem) .kem-only { display: none !important; }
+        .kem .card { border-radius: 18px; }
+        .power-card { position: relative; overflow: hidden; }
+        /* One flat colour, the same in both themes: the card is the status. */
+        .kem .power-card.on, .kem .power-card.off {
+            --now-text: #fff;
+            --text-secondary: rgba(255, 255, 255, 0.78);
+            --hairline: rgba(255, 255, 255, 0.2);
+            color: #fff;
+        }
+        .kem .power-card.on { background: #1f7a3f; }
+        .kem .power-card.off { background: #a93a32; }
+        .now-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+        .now-title { font-size: 28px; line-height: 1.15; font-weight: 700; letter-spacing: -0.5px; color: var(--now-text, inherit); }
+        .now-tag { font-size: 14px; font-weight: 600; color: var(--now-text); white-space: nowrap; }
+        .now-sub, .next-sub, .now-notice {
+            font-size: 14px;
+            line-height: 1.4;
+            color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
+        }
+        .now-sub { margin-top: 2px; }
+        .next { margin-top: var(--spacing-md); padding-top: var(--spacing-md); border-top: 1px solid var(--hairline); }
+        .next-title { font-size: 20px; line-height: 1.25; font-weight: 600; letter-spacing: -0.2px; font-variant-numeric: tabular-nums; }
+        .next-sub { margin-top: 1px; }
+        .now-notice { margin-top: var(--spacing-md); padding-top: var(--spacing-md); border-top: 1px solid var(--hairline); }
+        /* When DTEK last updated its data: always the card's bottom right corner, whichever line is the last there. */
+        .now-updated {
+            position: absolute;
+            right: var(--spacing-lg);
+            bottom: var(--spacing-lg);
+            font-size: 14px;
+            line-height: 1.4;
+            color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
+        }
+        .now-updated svg { width: 12px; height: 12px; margin-right: 1px; vertical-align: -1px; opacity: 0.8; }
+        .next-sub, .now-notice { padding-right: 60px; text-wrap: balance; }
+
+        .packs { display: grid; gap: var(--spacing-sm); text-align: center; font-variant-numeric: tabular-nums; }
+        .pack.stale { opacity: 0.5; }
+        .pack-name { display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+        /* The dot between "Home" and the voltage is the grid itself: lit while the inverter sees it. */
+        .pack-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--status-on); margin: 1px 6px 0; flex: none; }
+        .pack-soc { font-size: 24px; line-height: 1.2; font-weight: 700; letter-spacing: -0.4px; margin-top: 3px; }
+        .pack-soc.low { color: var(--text-warn); }
+        .pack-flow { font-size: 13px; font-weight: 500; color: var(--text-secondary); margin-top: 1px; }
+        .pack-flow.in { color: var(--power-title-on); }
+        .pack-flow.out { color: var(--off-soft); }
+
+        .day-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+        .day-name { font-size: 17px; font-weight: 600; letter-spacing: -0.2px; }
+        .day-note { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+        .day-note b { font-weight: 600; color: var(--power-title-on); }
+        .day-foot { margin-top: 14px; }
+        .ribbon + .ribbon { margin-top: 18px; }
+        .ribbon-bar { position: relative; height: 24px; }
+        .ribbon-seg, .ribbon-past { position: absolute; top: 0; bottom: 0; }
+        /* Power is a capsule, an outage a thin line: told apart by shape, not by colour alone. */
+        .ribbon-seg::before { content: ''; position: absolute; left: 1px; right: 1px; }
+        .ribbon-seg.on::before { top: 0; bottom: 0; border-radius: 12px; background: var(--ribbon-on); }
+        .ribbon-seg.off::before { top: calc(50% - 1.5px); height: 3px; border-radius: 2px; background: var(--ribbon-off); }
+        .ribbon-length {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 12px;
+            line-height: 16px;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .on > .ribbon-length { color: #04260f; }
+        .ribbon-seg.changed::before { animation: cellFlash 1.6s ease-out; }
+        .ribbon-past { left: 0; background: var(--card-bg); opacity: 0.62; }
+        .ribbon-now {
+            position: absolute;
+            top: -4px;
+            bottom: -4px;
+            width: 3px;
+            margin-left: -1.5px;
+            border-radius: 2px;
+            background: var(--text-primary);
+            box-shadow: 0 0 0 2px var(--card-bg);
+        }
+        /* Close under its own capsule and far from the next row, so it is clear whose hours these are. */
+        .ribbon-hours { position: relative; height: 16px; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+        .ribbon-hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+        .ribbon-hours .at-start { left: 1px; transform: none; }
+        .ribbon-hours .at-end { right: 1px; transform: none; }
+        .ribbon-hours .soon { color: var(--text-primary); }
+
         .hidden { display: none !important; }
 
         /* Telegram Desktop opens the mini app about 600px tall: tighten the spacing so the status card
@@ -536,11 +645,37 @@
             .schedule-header { padding-bottom: var(--spacing-sm); margin-bottom: var(--spacing-sm); }
             .schedule-footer { margin-top: var(--spacing-sm); padding-top: var(--spacing-sm); }
             .stat-value { font-size: 17px; }
+            .kem .card { padding: 14px var(--spacing-lg); }
+            .next, .now-notice { margin-top: 10px; padding-top: 10px; }
+            .now-updated { bottom: 14px; }
+            .day-head, .day-foot { margin: 0 0 10px; }
+            .day-foot { margin: 10px 0 0; }
+            .ribbon-bar { height: 20px; }
         }
     </style>
 </head>
 <body>
     <div class="container">
+        <div class="card power-card kem-only" id="now">
+            <div class="now-top">
+                <div class="now-head">
+                    <div class="now-title" id="nowTitle"></div>
+                    <span class="now-tag hidden" id="nowTag"></span>
+                </div>
+                <div class="now-sub hidden" id="nowSub"></div>
+            </div>
+            <div class="next hidden" id="next">
+                <div class="next-title" id="nextTitle"></div>
+                <div class="next-sub" id="nextSub"></div>
+            </div>
+            <div class="now-notice hidden" id="nowNotice"></div>
+            <div class="now-updated hidden" id="nowUpdated">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg>
+                <span id="nowUpdatedTime"></span>
+            </div>
+        </div>
+        <div class="card kem-only hidden" id="packsCard"><div class="packs" id="packs"></div></div>
+
         <div class="card" id="statusCard">
             <div class="status-row" id="statusRow">
                 <div class="status-badge" id="statusBadge">
@@ -727,6 +862,25 @@
                 home: 'Home',
                 elevator: 'Elevator',
                 water: 'Water',
+                off: { next: 'Off', until: 'Outage until', none: 'No outages today', noMore: 'No more outages today' },
+                back: { next: 'Back', until: 'No power until', due: 'Was due back at', unknown: 'No restoration time yet' },
+                bySchedule: 'by schedule',
+                onBySchedule: 'power is on by schedule',
+                inTime: 'in',
+                left: 'left',
+                late: 'late',
+                tomorrowAt: 'tomorrow at',
+                tomorrowWord: 'tomorrow',
+                at: 'at',
+                from: 'from',
+                midnight: 'midnight',
+                noTomorrow: 'tomorrow not published',
+                dtek: 'DTEK',
+                notice: { emergency: 'emergency repairs', planned: 'planned works', other: 'outage' },
+                powerLeft: ['', ' of power left today'],
+                powerDay: ['', ' of power'],
+                noPowerLeft: 'No power left today',
+                notPublished: 'Not published yet',
                 touTitle: '🔋 TOU table',
                 touWritten: '✓ in the inverter',
                 touOff: 'recommendation only',
@@ -802,6 +956,25 @@
                 home: 'Дім',
                 elevator: 'Ліфт',
                 water: 'Вода',
+                off: { next: 'Вимкнуть', until: 'Відключення до', none: 'Сьогодні без відключень', noMore: 'Сьогодні більше без відключень' },
+                back: { next: 'Увімкнуть', until: 'Світла не буде до', due: 'Мали ввімкнути о', unknown: 'Час увімкнення невідомий' },
+                bySchedule: 'за графіком',
+                onBySchedule: 'за графіком світло має бути',
+                inTime: 'через',
+                left: 'лишилось',
+                late: 'запізнення',
+                tomorrowAt: 'завтра о',
+                tomorrowWord: 'завтра',
+                at: 'о',
+                from: 'з',
+                midnight: 'півночі',
+                noTomorrow: 'графіка на завтра ще немає',
+                dtek: 'ДТЕК',
+                notice: { emergency: 'аварійні роботи', planned: 'планові роботи', other: 'відключення' },
+                powerLeft: ['Ще ', ' зі світлом'],
+                powerDay: ['', ' зі світлом'],
+                noPowerLeft: 'Сьогодні світла більше не буде',
+                notPublished: 'Ще не опубліковано',
                 touTitle: '🔋 Таблиця TOU',
                 touWritten: '✓ в інверторі',
                 touOff: 'лише рекомендація',
@@ -1199,6 +1372,284 @@
             }
         };
 
+        // ---- kem's own look: the power now and what comes next, the batteries, each day as a ribbon ----
+
+        const DAY = 1440;
+
+        // Minutes since midnight and the date in Kyiv, wherever the phone is.
+        const kyivNow = () => {
+            const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Europe/Kyiv', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit'
+            }).formatToParts(new Date()).map(p => [p.type, p.value]));
+            return { minute: +parts.hour * 60 + +parts.minute, date: `${parts.year}-${parts.month}-${parts.day}` };
+        };
+
+        const clock = minute => {
+            const m = ((minute % DAY) + DAY) % DAY;
+            return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        };
+
+        const spell = minutes => {
+            const unit = state.lang === 'uk' ? 'хв' : 'm';
+            if (minutes < 1) return `<1${unit}`;
+            if (minutes < 60) return `${minutes}${unit}`;
+            const days = Math.floor(minutes / DAY);
+            return days ? `${days}${state.lang === 'uk' ? 'д' : 'd'} ${formatDuration(Math.floor(minutes % DAY / 60) * 60)}`
+                : formatDuration(minutes);
+        };
+
+        // 48 half-hours of a line, true with power.
+        const halves = slots => slots.flatMap(s => [s === 'power_on' || s === 'power_off_second_30',
+            s === 'power_on' || s === 'power_off_first_30']);
+
+        const published = day => day && day.lines.some(line => line.slots.some(s => s !== 'power_on'));
+
+        // DTEK's "06:55 25.12.2026" as minutes from today's midnight; null when it is no time.
+        const dtekMinute = (text, today) => {
+            const m = /^(\d\d):(\d\d) (\d\d)\.(\d\d)\.(\d{4})$/.exec((text || '').trim());
+            if (!m) return null;
+            const days = Math.round((Date.parse(`${m[5]}-${m[4]}-${m[3]}`) - Date.parse(today)) / 864e5);
+            return days * DAY + +m[1] * 60 + +m[2];
+        };
+
+        // "04:00", "tomorrow 05:00" or "27.12 05:00", the days counted from today.
+        const moment = (minute, today) => {
+            const day = Math.floor(minute / DAY);
+            if (day === 0 || minute === DAY) return clock(minute);
+            if (day === 1) return `${t('tomorrowWord')} ${clock(minute)}`;
+            const [, month, date] = new Date(Date.parse(today) + day * 864e5).toISOString().slice(0, 10).split('-');
+            return `${date}.${month} ${clock(minute)}`;
+        };
+
+        // "Off at 04:00", "Back tomorrow at 05:00".
+        const atMoment = (word, minute, today) => {
+            const day = Math.floor(minute / DAY);
+            const at = day === 0 || minute === DAY ? t('at') : day === 1 ? t('tomorrowAt') : '';
+            // Ukrainian says "об 11:00".
+            const spoken = state.lang === 'uk' && Math.floor(minute % DAY / 60) === 11 ? at.replace(/о$/, 'об') : at;
+            return [word, spoken, spoken ? clock(minute) : moment(minute, today)].filter(Boolean).join(' ');
+        };
+
+        // What the schedule or DTEK's notice says comes next, against the power really there.
+        // Returns the title, its small line, and whether they already tell the notice.
+        const noticeName = notice => `${t('dtek')}: ${t('notice')[notice.kind] || t('notice').other}`;
+
+        const nextStep = (on, data, notice, now) => {
+            const today = (data.days || []).find(d => d.is_today);
+            const tomorrow = (data.days || []).find(d => !d.is_today);
+            const by = (title, ...small) => ({ title, sub: small.filter(Boolean).join(' · ') });
+            const inTime = minute => `${t('inTime')} ${spell(minute - now.minute)}`;
+            const leftTime = minute => state.lang === 'uk' ? `${t('left')} ${spell(minute - now.minute)}`
+                : `${spell(minute - now.minute)} ${t('left')}`;
+            const byNotice = () => ({
+                ...(on ? by(`${t('off').until} ${moment(notice.end, now.date)}`, noticeName(notice), leftTime(notice.end))
+                    : by(atMoment(t('back').next, notice.end, now.date), noticeName(notice), inTime(notice.end))),
+                usesNotice: true
+            });
+            const noticeEnds = notice && notice.now && notice.end !== null;
+
+            // A house on several lines has no single next switch.
+            if (!today || today.lines.length !== 1 || data.schedules_suspended) return noticeEnds ? byNotice() : null;
+
+            const known = halves(today.lines[0].slots);
+            const more = published(tomorrow) && tomorrow.lines.length === 1;
+            if (more) known.push(...halves(tomorrow.lines[0].slots));
+            const at = Math.floor(now.minute / 30);
+            const scheduled = known[at];
+            const found = known.findIndex((power, i) => i > at && power !== scheduled);
+            const flip = found < 0 ? null : found * 30;
+
+            if (scheduled && on) {
+                if (flip !== null) return by(atMoment(t('off').next, flip, now.date), t('bySchedule'), inTime(flip));
+                return by(t('off')[known.includes(false) ? 'noMore' : 'none'], t('bySchedule'));
+            }
+            if (!scheduled) {
+                if (flip === null) {
+                    return by(`${t(on ? 'off' : 'back').until} ${t('midnight')}`, t('bySchedule'), more ? '' : t('noTomorrow'));
+                }
+                return on ? by(`${t('off').until} ${moment(flip, now.date)}`, t('bySchedule'), leftTime(flip))
+                    : by(atMoment(t('back').next, flip, now.date), t('bySchedule'), inTime(flip));
+            }
+            // No power though the schedule has it.
+            if (noticeEnds) return byNotice();
+            const ended = known.findLastIndex((power, i) => i < at && !power) + 1;
+            if (data.power && data.power.verdict === 'late' && ended > 0) {
+                const late = spell(now.minute - ended * 30);
+                return by(`${t('back').due} ${clock(ended * 30)}`, t('bySchedule'),
+                    state.lang === 'uk' ? `${t('late')} ${late}` : `${late} ${t('late')}`);
+            }
+            return by(t('back').unknown, t('onBySchedule'));
+        };
+
+        // DTEK's notice for the address, unless its end has passed.
+        const readNotice = (outage, now) => {
+            if (!outage) return null;
+            const start = dtekMinute(outage.start, now.date), end = dtekMinute(outage.end, now.date);
+            if (end !== null && end <= now.minute) return null;
+            return { kind: outage.kind, start, end, now: start === null || start <= now.minute };
+        };
+
+        // "DTEK: emergency repairs until 06:55", or one announced ahead: "DTEK: planned works tomorrow 10:00–14:00".
+        const noticeText = (notice, now) => {
+            const name = noticeName(notice), end = notice.end === null ? '' : moment(notice.end, now.date);
+            if (notice.now) return end ? `${name} ${t('until')} ${end}` : name;
+            const start = moment(notice.start, now.date);
+            if (!end) return `${name} ${t('from')} ${start}`;
+            const sameDay = Math.floor(notice.start / DAY) === Math.floor(notice.end / DAY);
+            return `${name} ${start}${sameDay ? '–' : ' – '}${sameDay ? clock(notice.end) : end}`;
+        };
+
+        const showText = (id, text) => {
+            $(id).classList.toggle('hidden', !text);
+            $(id).textContent = text || '';
+        };
+
+        const renderNow = (data, now) => {
+            const power = data.power;
+            const status = currentStatus(data);
+            const on = power ? power.state === 'on' : status.badge === 'on';
+            $('now').className = `card power-card kem-only no-anim ${on ? 'on' : 'off'}`;
+            $('nowTitle').textContent = power ? t(on ? 'powerIsOn' : 'powerIsOff') : t(status.label);
+            const tag = power && power.expected && VERDICT_TAG[power.verdict];
+            showText('nowTag', tag && t(tag));
+
+            const since = power && power.since && `${t('since')} ${power.since}`;
+            const lasted = since && power.since_at && spell(Math.max(0, Math.floor((Date.now() - Date.parse(power.since_at)) / 6e4)));
+            const line = [since, lasted].filter(Boolean).join(' · ');
+            showText('nowSub', line && line.charAt(0).toUpperCase() + line.slice(1));
+
+            const notice = readNotice(data.outage, now);
+            const step = nextStep(on, data, notice, now);
+            $('next').classList.toggle('hidden', !step);
+            if (step) {
+                $('nextTitle').textContent = step.title;
+                $('nextSub').textContent = step.sub;
+            }
+            const updated = /\d\d:\d\d/.exec(data.outage_updated || '');
+            $('nowUpdated').classList.toggle('hidden', !updated);
+            $('nowUpdated').setAttribute('aria-label', `${t('lastUpdated')} ${data.outage_updated}`);
+            $('nowUpdatedTime').textContent = updated ? updated[0] : '';
+            showText('nowNotice', notice && !(step && step.usesNotice) && noticeText(notice, now));
+        };
+
+        const renderPacks = rows => {
+            $('packsCard').classList.toggle('hidden', !rows.length);
+            // Equal columns: nothing moves when the voltage comes and goes.
+            $('packs').style.gridTemplateColumns = `repeat(${rows.length || 1}, minmax(0, 1fr))`;
+            $('packs').replaceChildren(...rows.map(row => {
+                const name = el('div', 'pack-name');
+                name.append(el('span', '', t(row.name)));
+                if (row.grid_v != null) name.append(el('i', 'pack-dot'), el('span', '', `${Math.round(row.grid_v)}\u00a0${t('volt')}`));
+                const w = Math.abs(row.battery_w || 0) < IDLE_W ? 0 : row.battery_w;
+                // An en dash for the minus: kem's typeface has no minus sign.
+                const flow = `${w > 0 ? '+' : w < 0 ? '–' : ''}${w ? (Math.abs(w) / 1000).toFixed(1) : 0} ${t('kilowatt')}`;
+                const pack = el('div', row.stale ? 'pack stale' : 'pack');
+                pack.append(name,
+                    el('div', row.soc != null && row.soc <= 20 ? 'pack-soc low' : 'pack-soc', row.soc == null ? '–' : `${Math.round(row.soc)}%`),
+                    el('div', w > 0 ? 'pack-flow in' : w < 0 ? 'pack-flow out' : 'pack-flow', flow));
+                return pack;
+            }));
+        };
+
+        // "8h", "2.5h": short enough for the chart.
+        const hours = halfHours => `${String(halfHours / 2).replace('.', state.lang === 'uk' ? ',' : '.')}${state.lang === 'uk' ? 'г' : 'h'}`;
+
+        // "19–24", "2:30–4": hours of the day, a half as ":30".
+        const span = (from, to) => [from, to].map(half => half % 2 ? `${Math.floor(half / 2)}:30` : String(half / 2)).join('–');
+
+        // Twelve hours of the day as one row. Numbers belong to the power alone: each capsule still to come has its
+        // length inside and its hours right under it. What is past is only dimmed, and an outage is the line between.
+        const renderRibbon = (all, first, now, alone, changed) => {
+            const row = all.slice(first, first + 24);
+            const ribbon = el('div', 'ribbon'), bar = el('div', 'ribbon-bar'), hoursRow = el('div', 'ribbon-hours');
+            const percent = half => `${half / 24 * 100}%`;
+            const starts = row.map((_, i) => i).filter(i => i === 0 || row[i] !== row[i - 1]);
+            // The first capsule that is not over: what the reader is after.
+            const next = now === null ? -1 : all.findIndex((power, i) => power && (i + 1) * 30 > now);
+            starts.forEach((from, k) => {
+                const to = starts[k + 1] ?? 24, own = to - from;
+                const flash = changed && changed.slice(first + from, first + to).some(Boolean) ? ' changed' : '';
+                const seg = el('div', `ribbon-seg ${row[from] ? 'on' : 'off'}${flash}`);
+                seg.style.left = percent(from);
+                seg.style.width = percent(own);
+                bar.append(seg);
+                if (!row[from]) return;
+
+                // The whole stretch, though noon may cut it in two: then its longer part speaks for both.
+                let a = first + from, b = first + to;
+                while (a > 0 && all[a - 1]) a--;
+                while (b < all.length && all[b]) b++;
+                const other = b - a - own;
+                if (!alone && (own < other || (own === other && first))) return;
+                if (now !== null && b * 30 <= now) return;
+                // The present stretch keeps its hours; its length would read as what is left, which the first card says.
+                const length = hours(b - a);
+                if (!(now !== null && a * 30 <= now) && own * 13 >= length.length * 6.6 + 6) seg.append(el('span', 'ribbon-length', length));
+                const text = span(a, b), centre = from + own / 2;
+                const half = text.length * 7 / 11 / 2;        // of its width, in half-hours of 11 to 13 px
+                const label = el('span', a <= next && next < b ? 'soon' : '', text);
+                if (centre < half) label.classList.add('at-start');
+                else if (centre > 24 - half) label.classList.add('at-end');
+                else label.style.left = percent(centre);
+                hoursRow.append(label);
+            });
+            const here = now === null ? null : now / 30 - first;
+            if (here !== null && here > 0) {
+                const past = el('div', 'ribbon-past');
+                past.style.width = percent(Math.min(here, 24));
+                bar.append(past);
+            }
+            if (here !== null && here >= 0 && here < 24) {
+                const mark = el('div', 'ribbon-now');
+                mark.style.left = percent(here);
+                bar.append(mark);
+            }
+            ribbon.append(bar);
+            if (hoursRow.children.length) ribbon.append(hoursRow);
+            return ribbon;
+        };
+
+        // The day in two rows, midnight to noon and noon to midnight; once the morning is over it goes.
+        const renderRibbons = (all, now, changed) => {
+            const rows = now !== null && now >= DAY / 2 ? [24] : [0, 24];
+            return rows.map(first => renderRibbon(all, first, now, rows.length === 1, changed));
+        };
+
+        const renderRibbonDay = (day, now, suspended) => {
+            const card = el('div', 'card'), head = el('div', 'day-head');
+            const date = new Date(`${day.date}T12:00:00Z`).toLocaleDateString(state.lang === 'uk' ? 'uk-UA' : 'en-GB',
+                { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+            head.append(el('span', 'day-name', t(day.is_today ? 'touToday' : 'touTomorrow')), el('span', 'day-note', date));
+            card.append(head);
+            if (!day.is_today && !published(day)) {
+                card.append(el('div', 'day-note', t('notPublished')));
+                return card;
+            }
+            const multi = day.lines.length > 1;
+            const minute = day.is_today ? now.minute : null;
+            day.lines.forEach((line, i) => {
+                const all = halves(line.slots);
+                const seen = state.slotsSeen[`${day.date}|${i}`];
+                const before = seen && halves(seen);
+                if (multi) card.append(el('div', 'line-title', `${t('line')} ${i + 1} · ${line.name}`));
+                const changed = before && all.map((power, k) => power !== before[k]);
+                card.append(...renderRibbons(all, minute, changed));
+            });
+            // While DTEK has the schedules suspended, hours of power to count on would be a promise.
+            if (!multi && !suspended) {
+                const total = el('div', 'day-foot day-note');
+                const from = minute ?? 0;
+                const left = halves(day.lines[0].slots).reduce((sum, power, i) =>
+                    sum + (power ? Math.max(0, Math.min(30, (i + 1) * 30 - from)) : 0), 0);
+                const [before, after] = t(day.is_today ? 'powerLeft' : 'powerDay');
+                if (left) total.append(before, el('b', '', spell(left)), after);
+                else total.textContent = t('noPowerLeft');
+                card.append(total);
+            }
+            return card;
+        };
+
         const renderNotices = data => {
             const notes = [];
             if (data.schedules_suspended) notes.push(t('suspended'));
@@ -1249,6 +1700,12 @@
                 document.documentElement.lang = state.lang;
                 updateLabels();
 
+                const kem = data.source === 'kem', now = kyivNow();
+                document.body.classList.toggle('kem', kem);
+                if (kem) {
+                    renderNow(data, now);
+                    renderPacks(data.batteries || []);
+                }
                 renderStatus(currentStatus(data), data.outage_updated, data.power);
                 renderNotices(data);
                 renderInverter(data.inverter);
@@ -1258,11 +1715,12 @@
 
                 // Rebuilt only when the schedule or the highlighted hour changes, and then without the
                 // card fade-in: replacing the cards on every 10 s refresh made them jump up each time.
-                const daysKey = `${JSON.stringify(data.days || [])}|${new Date().getHours()}`;
+                // kem's ribbon moves with the minute.
+                const daysKey = `${JSON.stringify(data.days || [])}|${kem ? `${now.minute}|${data.schedules_suspended}` : new Date().getHours()}`;
                 if (daysKey !== state.daysKey) {
                     const first = state.daysKey === null;
                     const cards = (data.days || []).map(day => {
-                        const card = renderDay(day);
+                        const card = kem ? renderRibbonDay(day, now, data.schedules_suspended) : renderDay(day);
                         // A known day keeps still (its changed hours flash); a new one only fades in in place.
                         if (!first) card.classList.add(state.datesSeen.has(day.date) ? 'no-anim' : 'fade-in');
                         return card;
@@ -1282,6 +1740,7 @@
                 showToast(t('loadError'), 'error');
                 haptic('error');
                 if (state.isFirst) {
+                    $('nowTitle').textContent = t('error');
                     $('statusRow').classList.remove('hidden');
                     $('statusText').textContent = t('error');
                 }
@@ -1297,6 +1756,8 @@
 
         const init = () => {
             applyScheme();
+            // kem's page wears its look from the first paint, before the data says whose it is.
+            document.body.classList.toggle('kem', location.hostname === 'dtek-schedule.comeodore.services');
             if (state.tg) {
                 state.tg.onEvent?.('themeChanged', applyScheme);
                 state.tg.ready();
@@ -1305,7 +1766,7 @@
                 state.tg.setBackgroundColor?.('secondary_bg_color');
             }
             updateLabels();
-            $('statusText').textContent = t('loading');
+            $('statusText').textContent = $('nowTitle').textContent = t('loading');
             const refresh = async () => {
                 await fetchData();
                 setTimeout(refresh, state.reserve ? RESERVE_REFRESH : REFRESH_INTERVAL);

@@ -137,6 +137,18 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   carries it (`app/power/verdict.py`); without a live sensor it is null and
   the page shows DTEK's badge alone, as before. krem keeps its badge: its
   diagram already shows the grid.
+- **kem's look.** The page is one file for both sources; kem has a look of its
+  own (`body.kem`, `renderNow`, `renderPacks`, `renderRibbonDay` in
+  `app/static/index.html`): the power now, what the schedule brings next and in
+  how long (DTEK's notice instead when the power is off outside the schedule
+  or there is no schedule), the batteries, and each day as two twelve-hour
+  rows (one once the morning is over): power as capsules with their length
+  inside and their hours right under them, outages as a plain line. It is worked out in the
+  page, in Kyiv time, from the same `/api/v1/schedule`. krem keeps the cards.
+  Its typeface is embedded in the page, as phones do not have it: `pyftsubset
+  wqy-zenhei.ttc --font-number=0 --flavor=woff2 --layout-features='*'
+  --unicodes=U+0020-007E,U+00A0,U+00B7,U+0400-045F,U+0490-0491,U+2013,U+2014,U+2019,U+2022,U+2026,U+2116,U+2212`
+  (Debian's `fonts-wqy-zenhei`).
 - **Wake-on-LAN.** `POST /api/v1/wol` is kept for HA's
   `rest_command.wake_pc`.
 
