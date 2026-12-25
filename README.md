@@ -150,7 +150,10 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   Each refresh updates the page in place, and only a change of meaning moves:
   the power switching (with a tap of the phone), the next step, DTEK's notice,
   a changed schedule, noon, midnight. Numbers just change; nothing loops, and
-  `prefers-reduced-motion` or a hidden page stops all of it.
+  `prefers-reduced-motion` or a hidden page stops all of it. The arrow by
+  DTEK's update time asks again at once (this service only, which goes on
+  reading DTEK at its own pace) and shows what the answer changed. A hidden
+  page asks nothing, and one that comes back asks at once.
   Its typeface is embedded in the page, as phones do not have it: `pyftsubset
   wqy-zenhei.ttc --font-number=0 --flavor=woff2 --layout-features='*'
   --unicodes=U+0020-007E,U+00A0,U+00B7,U+0400-045F,U+0490-0491,U+2013,U+2014,U+2019,U+2022,U+2026,U+2116,U+2212`
