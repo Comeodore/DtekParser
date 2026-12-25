@@ -7,7 +7,7 @@ State as of 19.10.2026. The code is in `deye_reserve/`, tests in
 
 ## Goal
 
-Keep the house at krem powered through DTEK outages at the lowest
+Keep the krem house powered through DTEK outages at the lowest
 grid cost, without anyone touching the inverter. deye-reserve works out
 the Deye inverter's Time of Use table (six slots: start time, target SOC,
 grid charge on/off) from the DTEK schedule, the sun forecast and the
@@ -29,7 +29,7 @@ In order of priority:
 | Inverter | Deye single-phase hybrid 6 kW AC, SN 2511090098, productId 0_5407_1, max PV input 7.8 kW; Deye station 61918417 |
 | Battery | 2 × Deye SE-G5.1 Pro-B = 10.24 kWh; Batt Shutdown 10%, where the lights go out in an outage (the planner took 20% until 24.10); Max A Charge 100 A, Grid Charge 80 A with Grid Peak Shaving 4.5 kW (since 20.10 15:49; 50 A before, the grid breaker being unknown) |
 | Panels | 11 × 615 W = 6.77 kWp, south roof slope (ridge runs west–east), tilt ≈ 30° |
-| Site | 50.45, 30.52 (Kyiv region), DTEK queue GPV2.2 (krem) |
+| Site | Kyiv region, at `DEYE_RESERVE_LATITUDE` / `_LONGITUDE` (.env); DTEK queue GPV2.2 (krem) |
 | Wiring | the whole house, router included, is on the Load port; the logger keeps reporting through outages |
 | Grid | zero export, no green (feed-in) tariff yet; while the battery carries the house the inverter still imports ~39 W (zero-export power), ~1.2 UAH/day |
 | Tariff | 4.32 UAH/kWh day, 2.16 UAH/kWh night (23:00–07:00) |

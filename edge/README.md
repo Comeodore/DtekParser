@@ -106,7 +106,7 @@ the home service has gone quiet.
   the power really there and the batteries row: the Victron, the newer of the cron's VRM read
   (`kv.victron`) and the home service's pushed `victron` (grid and battery each), and the building's
   Deye inverters (Elevator, Water), each the newer of the cron's and the pushed `deye_items`; krem's page has the inverter
-  diagram of krem (2511090098), and since 07.11.2026 today's grid by tariff (night / day) and the
+  diagram of its house (2511090098), and since 07.11.2026 today's grid by tariff (night / day) and the
   day's sun forecast as at home: krem's pushes carry them (`inverter`: the inverter's daily grid
   counter at 07:00 and 23:00 as the home service noted it, GridDay, and deye-reserve's P50 for each of
   the three days its forecast covers, so a lab off past midnight still has the next day's), and while

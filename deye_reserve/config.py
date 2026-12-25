@@ -151,8 +151,8 @@ def load_config(env: Optional[Mapping[str, str]] = None) -> Config:
         table_messages=_bool(env, "DEYE_RESERVE_TABLE_MESSAGES", False),
         dtek_url=_get(env, "DEYE_RESERVE_DTEK_URL", "http://127.0.0.1:9998").rstrip("/"),
         group=_get(env, "DEYE_RESERVE_GROUP", "GPV2.2"),
-        latitude=_num(env, "DEYE_RESERVE_LATITUDE", 50.45),
-        longitude=_num(env, "DEYE_RESERVE_LONGITUDE", 30.52),
+        latitude=_require(env, "DEYE_RESERVE_LATITUDE") and _num(env, "DEYE_RESERVE_LATITUDE", None),
+        longitude=_require(env, "DEYE_RESERVE_LONGITUDE") and _num(env, "DEYE_RESERVE_LONGITUDE", None),
         # W per W/m2 on the 30-degree south roof: 4.4 (5.35 x horizontal) in September-October, 4.0 since 07.11:
         # on 22.10-07.11 the panels' clean hours gave 0.91 of the day-ahead median at 4.4.
         pv_per_gti=_num(env, "DEYE_RESERVE_PV_PER_GTI", 4.0),

@@ -44,7 +44,7 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   and how long the last one took, drawn in Grafana's "energy.win · feed"
   dashboard. After a long outage that emptied the battery the lab is down too, so
   the power back is sent once it boots, stamped when Home Assistant came up.
-- **Inverter (krem).** It reads the Deye inverter at krem from Deye Cloud
+- **Inverter (krem).** It reads krem's Deye inverter from Deye Cloud
   (`device/latest`) and shows in the krem mini app where the house's power
   comes from: the house in the middle, sun, grid and battery around it, the
   links coloured and arrowed by what flows where. Its top corners show today:
@@ -173,8 +173,8 @@ site. Data comes from the same sources the page itself uses:
   restoration). Passing the known `updateFact` makes it also return a newer
   `fact` when DTEK publishes one.
 
-The address form is never filled in. A house fed by two lines (`krem`, вул.
-Прикладна 10) gets both lines, unless `<SOURCE>_GROUPS` picks some: since
+The address form is never filled in. A house fed by two lines (`krem`) gets
+both lines, unless `<SOURCE>_GROUPS` picks some: since
 11.12.2026 DTEK gives krem GPV2.2 and GPV4.1, and the inverter loses the grid
 by GPV4.1 alone, so `KREM_GROUPS=GPV4.1` shows the chats and the mini app
 that line only (and so does the reserve on Cloudflare, which gets the choice

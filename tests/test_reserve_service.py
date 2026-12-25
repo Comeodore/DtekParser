@@ -27,6 +27,8 @@ ENV = {
     "DEYE_DEVICE_SN": "2511090098",
     "BOT_SCHEDULEBOT_TOKEN": "2:b",
     "DEYE_RESERVE_CHAT_ID": "370921204",
+    "DEYE_RESERVE_LATITUDE": "50.45",
+    "DEYE_RESERVE_LONGITUDE": "30.52",
     # Most tests read the table messages; off, the default, is tested on its own.
     "DEYE_RESERVE_TABLE_MESSAGES": "true",
     # The Open-Meteo fixtures of 17.10 are horizontal radiation, with the factor the panels had for it then.
