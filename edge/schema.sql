@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS runs (
   home_age INTEGER,             -- seconds since the home service's last push
   events INTEGER,               -- what dtek-brain detected, when the reserve had the turn (null: read unchanged, not asked)
   queued INTEGER,               -- messages that put in the outbox (one per chat)
+  texts TEXT,                   -- JSON, the messages themselves; with mode shadow only logged here, sent to nobody
   -- prod_*, match_*: the comparison with the home service, until the reserve went live on 02.11.2026
   prod_ok INTEGER,              -- null when the home service was not asked
   prod_healthy INTEGER,         -- the home service's own read of this source worked lately

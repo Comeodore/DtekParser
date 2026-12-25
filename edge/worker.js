@@ -34,7 +34,7 @@
 //   claims the power back first (POST /claim/<source> with {power: true}) and goes on from the state left here.
 // MODE=test does all that MODE=live does, and tries the reserve's reading out besides: DTEK is read all the time, and
 // while the home service is in charge the reads go through dtek-brain from a baseline of their own (the shadow) and
-// the news to TEST_CHAT_ID alone, marked. Any other MODE only reads while the home service is away.
+// the news is only logged (`texts` in D1's runs), never sent. Any other MODE only reads while the home service is away.
 //
 // The mini apps' pages (schedule.comeodore.services/<source>, Cloudflare Tunnel to the home service) are routed
 // through here, the page alone: its requests for data go straight to the home service and cost nothing here. A page
@@ -507,7 +507,7 @@ export class Watcher extends DurableObject {
 
   // POST /test/<source>, MODE=test only: the shadow begins anew from the home service's baseline, and
   // forgets what the home service has seen ("days", "outage" or "all") or the schedules it showed ("shown", also in "all"), so the reader's next read
-  // reports it to TEST_CHAT_ID as news.
+  // logs it as news.
   async test(source, body) {
     if (this.mode() !== "test") return { error: "MODE is not test" };
     const { home } = await rowsFor(this.env, source);
@@ -586,8 +586,9 @@ export class Watcher extends DurableObject {
   }
 
   // The reserve's part of a good read: nothing while the home service is in charge, or, with MODE=test, only the
-  // shadow's news to TEST_CHAT_ID; otherwise the read goes through dtek-brain and its texts into the outbox. No claim gets in between, so a home service that comes back
-  // sees the baseline of exactly what was queued. Returns what the run logs.
+  // shadow's news to the log; otherwise the read goes through dtek-brain and its texts into the outbox. No claim gets
+  // in between, so a home service that comes back sees the baseline of exactly what was queued. Returns what the run
+  // logs, the texts among it.
   async turn(source, { house, house_ts, fact, names, at: now }) {
     const { building } = address(this.env, source);
     const mode = this.mode();
@@ -608,7 +609,7 @@ export class Watcher extends DurableObject {
             await this.ctx.storage.delete("reserve");
             console.warn(`${source}: the home service pushed without claiming; the reserve stops`);
           }
-          if (mode !== "test" || !this.env.TEST_CHAT_ID) return { mode: "home", home_age: homeAge };
+          if (mode !== "test") return { mode: "home", home_age: homeAge };
         } else if (got.get("shadow")) {
           // It begins anew from the home service's baseline afterwards, not with what the reserve reports now.
           await this.ctx.storage.delete("shadow");
@@ -649,8 +650,9 @@ export class Watcher extends DurableObject {
             }),
           ),
         );
-        const chats = homeInCharge ? [this.env.TEST_CHAT_ID] : push.chat_ids || [];
-        const texts = !homeInCharge ? reply.texts : reply.texts.map((text) => `🧪 <i>${source}, reserve</i>\n\n${text}`);
+        const { texts } = reply;
+        // The shadow's go to no chat.
+        const chats = homeInCharge ? [] : push.chat_ids || [];
         const outbox = got.get("outbox") || [];
         for (const text of texts) {
           for (const chat of chats) outbox.push({ chat: String(chat), text, expires: now + MESSAGE_TTL_MIN * 60 * 1000, attempts: 0 });
@@ -662,7 +664,8 @@ export class Watcher extends DurableObject {
           [SHOWN[key]]: reply.shown || [],
           outbox,
         });
-        return { mode: key, home_age: homeAge, events: reply.events.length, queued };
+        const said = texts.length ? JSON.stringify(texts) : null;
+        return { mode: key, home_age: homeAge, events: reply.events.length, queued, texts: said };
       } catch (e) {
         return { mode, error: `reserve: ${String(e).slice(0, 280)}` };
       }

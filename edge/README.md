@@ -132,7 +132,7 @@ power: when its internet is down that long, so that its own messages go out only
 `MODE=test` does all that `MODE=live` does and tries the reading out besides (since 25.12.2026;
 before, it sent nothing to the chats at all): DTEK is read all the time, and while the home service
 is in charge the reads go through dtek-brain from a baseline of their own (the shadow) and the news
-only to `TEST_CHAT_ID`, marked "🧪 reserve". The power is not tried out so.
+is not sent, only logged (`texts` in `runs`). The power is not tried out so.
 `POST /test/<source>` with `{"forget": "days" | "outage" | "shown" | "all"}` makes the shadow begin
 anew from the home service's baseline and forget what that has seen (or the schedules it showed), so the reader's next read reports the current state as news. `POST /status/<source>` shows the last
 push (age, chats, language, power), the reserve's turn, the outbox, the object's alarm and the power as
@@ -265,6 +265,13 @@ Last runs (`mode`: `home` while the home service is in charge, `reserve` while t
 SELECT datetime(at / 1000, 'unixepoch') AS utc, source, ok, challenged, http, ms,
        fact_update, outage, mode, home_age, events, queued, error
 FROM runs ORDER BY at DESC LIMIT 20;
+```
+
+What it had to say, and with `MODE=test` would have (`mode` = `shadow`; a JSON list of messages):
+
+```sql
+SELECT datetime(at / 1000, 'unixepoch') AS utc, source, mode, queued, texts
+FROM runs WHERE texts IS NOT NULL ORDER BY at DESC LIMIT 20;
 ```
 
 When the reserve had the turn:

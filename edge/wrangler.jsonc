@@ -15,9 +15,9 @@
   "workers_dev": true,
   "observability": { "enabled": true },
   // live: takes a source over while the home service is away; test: that, and reads DTEK all the
-  // time, with the news to TEST_CHAT_ID while the home service is in charge (a trial since 25.12.2026).
+  // time, with the news only logged while the home service is in charge (a trial since 25.12.2026).
   // VRM_SITE_ID: kem's VRM installation.
-  "vars": { "MODE": "test", "TEST_CHAT_ID": "", "VRM_SITE_ID": "514696" },
+  "vars": { "MODE": "test", "VRM_SITE_ID": "514696" },
   // From D1 alone while the home service is alive: starts the reader once DTEK must be read, and watches the
   // power (VRM, Deye) while the home service is away.
   "triggers": { "crons": ["* * * * *"] },
