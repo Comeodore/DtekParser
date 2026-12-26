@@ -218,7 +218,23 @@
             color: #04260f;
         }
         /* Over the dimming, which would leave it unreadable. */
-        .ribbon-length.over { z-index: 1; color: var(--text-primary); }
+        .ribbon-length.over, .ribbon-length.dimmed { z-index: 1; color: var(--text-primary); }
+        /* An outage's length breaks its line. */
+        .ribbon-off {
+            position: absolute;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            padding: 0 3px;
+            font-size: 12px;
+            line-height: 16px;
+            white-space: nowrap;
+            color: var(--text-off);
+            background: var(--card-bg);
+        }
+        .ribbon-off.dimmed, .ribbon-off.over { z-index: 1; }
+        .ribbon-off.over { color: var(--text-secondary); }
+        /* What a short outage's number leaves of the line would be two dots. */
+        .ribbon-seg.off.bare::before { display: none; }
         .ribbon-past { left: 0; background: var(--card-bg); opacity: 0.62; }
         .ribbon-now {
             position: absolute;
@@ -842,11 +858,11 @@
 
         const percent = half => `${half / 24 * 100}%`;
 
-        // Twelve hours of the day as one row. Numbers belong to the power alone: each capsule has its length inside and
-        // its hours right under it, also once it is over and dimmed. An outage is the line between.
+        // Twelve hours of the day as one row. Each capsule of power has its length inside and its hours right under it,
+        // also once it is over and dimmed. An outage is the line between, with its length alone.
         // Drawn once for a schedule; placeRow then keeps it at the present minute.
         const drawRow = (all, first) => {
-            const slice = all.slice(first, first + 24), capsules = [];
+            const slice = all.slice(first, first + 24), capsules = [], outages = [];
             const node = el('div', 'ribbon'), bar = el('div', 'ribbon-bar'), hoursRow = el('div', 'ribbon-hours');
             const starts = slice.map((_, i) => i).filter(i => i === 0 || slice[i] !== slice[i - 1]);
             starts.forEach((from, k) => {
@@ -855,49 +871,71 @@
                 seg.style.left = percent(from);
                 seg.style.width = percent(own);
                 bar.append(seg);
-                if (!slice[from]) return;
 
                 // The whole stretch, though noon may cut it in two: then its longer part speaks for both.
                 let a = first + from, b = first + to;
-                while (a > 0 && all[a - 1]) a--;
-                while (b < all.length && all[b]) b++;
+                while (a > 0 && all[a - 1] === slice[from]) a--;
+                while (b < all.length && all[b] === slice[from]) b++;
                 const other = b - a - own;
                 const speaks = own > other || (own === other && !first);
-                const length = el('span', 'ribbon-length', hours(b - a));
-                const fits = own * 13 >= length.textContent.length * 6.6 + 6;
-                if (fits) seg.append(length);
+                const length = el('span', slice[from] ? 'ribbon-length' : 'ribbon-off', hours(b - a));
+                seg.append(length);
+                if (!slice[from]) {
+                    outages.push({ a, b, from, own, speaks, seg, length });
+                    return;
+                }
                 const label = el('span', '', span(a, b)), centre = from + own / 2;
                 const half = label.textContent.length * 7 / 11 / 2;     // of its width, in half-hours of 11 to 13 px
                 if (centre < half) label.classList.add('at-start');
                 else if (centre > 24 - half) label.classList.add('at-end');
                 else label.style.left = percent(centre);
                 hoursRow.append(label);
-                capsules.push({ a, b, speaks, seg, length, label });
+                capsules.push({ a, b, from, own, speaks, seg, length, label });
             });
             const past = el('div', 'ribbon-past'), mark = el('div', 'ribbon-now');
             bar.append(past, mark);
             node.append(bar, hoursRow);
-            return { first, node, bar, hoursRow, past, mark, capsules, at: null, placed: false,
-                key: JSON.stringify([slice, capsules.map(c => [c.a, c.b])]) };
+            return { first, node, bar, hoursRow, past, mark, capsules, outages, at: null, placed: false,
+                key: JSON.stringify([slice, [...capsules, ...outages].map(c => [c.a, c.b])]) };
         };
 
         const JUMP = 1 / 6;     // five minutes: the mark glides over a few, and jumps after a longer absence
+
+        // A stretch's length, in the middle of its capsule or line when it fits there. Where the mark of the present minute
+        // comes to it, it keeps beside the mark, on the side with more room. In pixels, but for `left`: the row may be
+        // resized before the next minute.
+        const placeLength = (row, { a, b, from, own, seg, length }, now, wanted) => {
+            const over = now !== null && b * 30 <= now, going = now !== null && a * 30 <= now && !over;
+            const halfHour = (row.bar.clientWidth || 312) / 24, line = own * halfHour;
+            const wide = length.textContent.length * 6.6 + 6, half = wide / 2, apart = half + 3;
+            const mark = going ? (now / 30 - row.first - from) * halfHour : -Infinity;
+            let at = line / 2, shown = wanted && wide <= line + 1;
+            if (Math.abs(mark - at) < apart) {
+                at = mark <= at ? mark + apart : mark - apart;
+                shown = shown && at - half >= 1 && at + half <= line - 1;
+            }
+            length.classList.toggle('hidden', !shown);
+            length.classList.toggle('over', over);
+            length.classList.toggle('dimmed', going && at < mark);
+            length.style.left = `${at / line * 100}%`;
+            seg.classList.toggle('bare', shown && !going && (line - wide) / 2 < 4);
+        };
 
         // The row at this minute of the day (null: not today).
         const placeRow = (row, all, now) => {
             const toggle = (node, shown) => node.classList.toggle('hidden', !shown);
             // The first capsule that is not over: what the reader is after.
             const next = now === null ? -1 : all.findIndex((power, i) => power && (i + 1) * 30 > now);
-            row.capsules.forEach(({ a, b, speaks, length, label }) => {
+            row.capsules.forEach(capsule => {
+                const { a, b, speaks, label } = capsule;
                 const over = now !== null && b * 30 <= now, going = now !== null && a * 30 <= now && !over;
                 // A stretch still going on after noon has its hours where the mark is, in the evening's row.
                 const shown = going && a < 24 && now >= DAY / 2 ? row.first > 0 : speaks;
                 toggle(label, shown);
-                // The present stretch keeps its hours; its length would read as what is left, which the first card says.
-                toggle(length, shown && !going);
-                length.classList.toggle('over', over);
+                placeLength(row, capsule, now, shown);
                 label.classList.toggle('soon', a <= next && next < b);
             });
+            row.outages.forEach(outage => placeLength(row, outage, now, outage.speaks));
             const anyHours = row.capsules.some(c => !c.label.classList.contains('hidden'));
             if (row.placed) slide(row.hoursRow, anyHours);
             else toggle(row.hoursRow, anyHours);
