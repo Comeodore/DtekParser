@@ -147,8 +147,8 @@ tells Telegram about it. It replaces four containers: `dtek-parser-kem`,
   how long (DTEK's notice instead when the power is off outside the schedule
   or there is no schedule), the batteries, and each day as two twelve-hour
   rows, what is past dimmed: power as capsules with their length
-  inside and their hours right under them, outages as a plain line. It is
-  worked out in the page, in Kyiv time, from the same `/api/v1/schedule`.
+  inside and their hours right under them, outages as a line that their length
+  breaks. It is worked out in the page, in Kyiv time, from the same `/api/v1/schedule`.
   Each refresh updates the page in place, and only a change of meaning moves:
   the power switching (with a tap of the phone), the next step, DTEK's notice,
   a changed schedule, noon, midnight. Numbers just change; nothing loops, and
