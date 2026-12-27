@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.log
+venv/
+data/
+reserve-data/
