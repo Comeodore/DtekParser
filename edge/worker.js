@@ -1,0 +1,1301 @@
+// DTEK's Incapsula refuses every request from Cloudflare's addresses, this Worker's own included.
+// Workers Free limits are per account and shared with airdanger, whose Durable Object takes most of the day's time;
+// going over stops both until the UTC day turns. So while home is alive nothing may wake or hold a Durable Object,
+// but a page open here and the reader's check reads.
+
+import { DurableObject } from "cloudflare:workers";
+import PAGE_HTML from "../app/static/page.html";
+
+const SOURCES = {
+  kem: {
+    site: "https://www.dtek-kem.com.ua",
+    page: true,
+    victron: true,
+    power: "victron",
+    batteries: true,
+  },
+  krem: {
+    site: "https://www.dtek-krem.com.ua",
+    page: true,
+    inverter: true,
+    power: "inverter",
+  },
+};
+const SERIAL = /^[0-9A-Za-z]+$/;
+// device/latest takes up to 10 devices, the inverter one of them (as at home).
+const BATTERIES_MAX = 9;
+
+// DEYE_BATTERIES is a copy of home's .env value. No serial in an error text.
+function deyeSerials(env) {
+  const entries = `${env.DEYE_BATTERIES ?? ""}`.split(",").filter((entry) => entry.trim());
+  const pairs = entries.map((entry) => entry.split(":").map((part) => part.trim()));
+  const paired = pairs.length <= BATTERIES_MAX && pairs.every(([name, sn, rest]) => name && SERIAL.test(sn ?? "") && rest === undefined);
+  const inverter = `${env.DEYE_DEVICE_SN ?? ""}`.trim();
+  const failures = {};
+  if (!entries.length) failures.batteries = "DEYE_BATTERIES is not set";
+  else if (!paired) failures.batteries = `DEYE_BATTERIES is not 1 to ${BATTERIES_MAX} name:serial pairs`;
+  if (!inverter) failures.deye = "DEYE_DEVICE_SN is not set";
+  else if (!SERIAL.test(inverter)) failures.deye = "DEYE_DEVICE_SN is not a serial";
+  return {
+    batteries: paired ? pairs.map(([name, sn]) => [name.toLowerCase(), sn]) : [],
+    inverter: SERIAL.test(inverter) ? inverter : null,
+    failures,
+  };
+}
+
+const deyeDevices = (serials, source) => [
+  ...(SOURCES[source].batteries ? serials.batteries.map(([, sn]) => sn) : []),
+  ...(SOURCES[source].inverter && serials.inverter ? [serials.inverter] : []),
+];
+// As DEYE_BATTERIES_SOURCE at home: its push carries home's Deye token.
+const DEYE_HOLDER = "kem";
+const PAGES_HOST = "schedule.comeodore.services";
+const pageSource = ({ hostname, pathname }) =>
+  hostname === PAGES_HOST ? Object.keys(SOURCES).find((name) => pathname === `/${name}`) : undefined;
+const WATCHED = ["kem", "krem"];
+// What Cloudflare answers for an origin or tunnel that is down (530: error 1033, no tunnel connected).
+const ORIGIN_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
+const ORIGIN_TIMEOUT_MS = 8 * 1000;
+const PAGE_CACHE_MS = 20 * 1000;
+const PAGES_MAX = 100;
+const OPEN = "open_";
+const PAGE_WANTED_MS = 10 * 60 * 1000;
+const PAGE_MARK_MS = 60 * 1000;
+const NO_CACHE = { "cache-control": "no-cache, no-store, must-revalidate" };
+const PAGE_HELD = new Map();
+// Kept in step by hand with AWAY_AFTER (3 min) in app/edge.py, which must stay below it.
+const LEASE_MIN = 5;
+const LEASE_MS = LEASE_MIN * 60 * 1000;
+// Until the pushes are this close to the lease the reserve cannot have the turn: a claim need not wake the object.
+const CLAIM_MARGIN_MS = 60 * 1000;
+// An alarm this long past never fired: the account's Durable Objects were refused when it was due.
+const ALARM_LATE_MS = 2 * 60 * 1000;
+const VRM_URL = "https://vrmapi.victronenergy.com/v2";
+const VRM_TIMEOUT_MS = 15 * 1000;
+const POWER_FRESH_MS = 10 * 60 * 1000;
+const VRM_UNBROKEN_MS = 3 * 60 * 1000;
+// Deye's logger uploads every ~72 s, and Deye counts calls: home makes ~43k of the 100k a month.
+const DEYE_EVERY_MS = 90 * 1000;
+const DEYE_TIMEOUT_MS = 10 * 1000;
+// As DEYE_BASE_URL and DEYE_MIN_GRID_VOLTAGE at home.
+const DEYE_BASE_URL = "https://eu1-developer.deyecloud.com";
+const DEYE_MIN_GRID_V = 100;
+const DEYE_TOKEN_MARGIN_MS = 24 * 3600 * 1000;
+// As MESSAGE_TTL at home, where power messages keep 6 h.
+const POWER_TTL_MIN = 6 * 60;
+const INTERVAL_MIN = 5;
+// As EVENT_TTL at home.
+const MESSAGE_TTL_MIN = 15;
+const SEND_PER_RUN = 3;
+const SHOWN = { reserve: "shown", shadow: "shadow_shown" };
+// Deleted once from an object whose stored layout is not LAYOUT: bump LAYOUT when adding a key.
+const OBSOLETE = [
+  "home", "power", "next_power", "deye_token", "house", "house_ts", "read_at",
+  "cookies", "fact", "names", "strikes", "next_read", "trace_at",
+];
+const LAYOUT = 3;
+// A hint only at an object's first use: it stays where it was placed (kem's is in Frankfurt).
+const LOCATION_HINT = "eeur";
+const TELEGRAM_TIMEOUT_MS = 10 * 1000;
+const KEEP_DAYS = 30;
+// Kept in step by hand with this repo's name and id.
+const GITHUB_API = "https://api.github.com/repos/Comeodore/DtekParser/actions/workflows/dtek-read.yml/dispatches";
+const GITHUB_TIMEOUT_MS = 10 * 1000;
+const READER_ISSUER = "https://token.actions.githubusercontent.com";
+const READER_CLAIMS = {
+  iss: READER_ISSUER,
+  aud: "dtek-edge",
+  repository_id: "1124390949",
+  ref: "refs/heads/main",
+  workflow_ref: "Comeodore/DtekParser/.github/workflows/dtek-read.yml@refs/heads/main",
+};
+const READER_KEYS = { at: 0, byId: new Map() };
+const READER_KEYS_MS = 60 * 1000;
+// A runner is up and calls within a minute.
+const READER_START_MS = 4 * 60 * 1000;
+// A round over both sites with every timeout run out takes under 5 minutes.
+const READER_ROUND_MS = 6 * 60 * 1000;
+const READER_MAX_MS = 2 * 3600 * 1000;
+const CHECK_EVERY_H = 6;
+const CHECK_MINUTE = 17;
+const POWER_CHECK_FAILS = 2;
+const READ_AGAIN_MS = (CHECK_EVERY_H + 0.5) * 3600 * 1000;
+const READ_LATE_MS = (CHECK_EVERY_H + 1.5) * 3600 * 1000;
+// A minute short of 6 h, as readSun is tried only at CHECK_MINUTE.
+const SUN_EVERY_MS = 6 * 3600 * 1000 - 60 * 1000;
+const SUN_URL = "https://api.open-meteo.com/v1/forecast";
+const SUN_TIMEOUT_MS = 15 * 1000;
+// Short: the next runner usually comes from another address.
+const BACKOFF_MIN = [5, 5, 8, 15];
+
+function modeOf(env) {
+  return env.MODE === "live" || env.MODE === "test" ? env.MODE : "off";
+}
+
+function address(env, source) {
+  return source === "kem"
+    ? { city: null, street: env.KEM_STREET, building: env.KEM_BUILDING }
+    : { city: env.KREM_SETTLEMENT, street: env.KREM_STREET, building: env.KREM_BUILDING };
+}
+
+const iso = (ms) => (ms ? new Date(ms).toISOString() : "never");
+
+function json(text) {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseHome(row) {
+  if (!row) return null;
+  return { at: row.at ?? null, alive_at: row.alive_at ?? null, body: json(row.body) || {} };
+}
+
+async function rowsFor(env, source) {
+  const [home, edge] = await env.DB.batch([
+    env.DB.prepare("SELECT at, alive_at, body FROM home WHERE source = ?").bind(source),
+    env.DB.prepare("SELECT * FROM edge WHERE source = ?").bind(source),
+  ]);
+  return { home: parseHome(home.results[0]), edge: edge.results[0] || {} };
+}
+
+async function allRows(env) {
+  const [homes, edges, kv] = await env.DB.batch([
+    env.DB.prepare("SELECT source, at, alive_at, body FROM home"),
+    env.DB.prepare("SELECT * FROM edge"),
+    env.DB.prepare("SELECT name, value FROM kv"),
+  ]);
+  return {
+    homes: Object.fromEntries(homes.results.map((row) => [row.source, parseHome(row)])),
+    edges: Object.fromEntries(edges.results.map((row) => [row.source, row])),
+    kv: Object.fromEntries(kv.results.map((row) => [row.name, json(row.value)])),
+  };
+}
+
+function setEdge(env, source, fields) {
+  const columns = Object.keys(fields);
+  return env.DB.prepare(
+    `INSERT INTO edge (source, ${columns.join(", ")}) VALUES (?${", ?".repeat(columns.length)}) ` +
+      `ON CONFLICT (source) DO UPDATE SET ${columns.map((c) => `${c} = excluded.${c}`).join(", ")}`,
+  ).bind(source, ...columns.map((c) => fields[c] ?? null));
+}
+
+function putKv(env, name, value, now) {
+  return env.DB.prepare(
+    "INSERT INTO kv (name, value, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value, at = excluded.at",
+  ).bind(name, JSON.stringify(value), now);
+}
+
+const pageWanted = (edge, now) => Boolean(edge?.page_at && now - edge.page_at < PAGE_WANTED_MS);
+
+// A home never heard from (no row, as in a new D1) is not taken for one away.
+function readsWanted(env, home, edge, now) {
+  if (env.PAUSED === "1") return false;
+  if (modeOf(env) === "test" || edge.since) return true;
+  if (home?.at && now - home.at >= LEASE_MS) return true;
+  // Only the tunnel down: the page is built from home's pushed snapshot (pageBody), no read needed.
+  return pageWanted(edge, now) && !home?.body?.snapshot;
+}
+
+function pushedFresh(home, key, now) {
+  const body = home?.body || {};
+  if (key === "victron") {
+    const at = body.victron?.grid_at || body.victron?.battery_at;
+    return Boolean(at && now - at < POWER_FRESH_MS);
+  }
+  const items = body.deye_items || [];
+  return items.length > 0 && items.every((item) => now - Number(item.collectionTime) * 1000 < POWER_FRESH_MS);
+}
+
+// Not AbortSignal.timeout: its timer runs on after the answer came and keeps the Durable Object awake, and billed,
+// until it fires (measured: 15 s a read).
+async function within(ms, fn) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`timed out after ${ms} ms`)), ms);
+  try {
+    return await fn(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The token is in the URL: keep it out of every error text.
+async function telegram(token, chat, text) {
+  try {
+    return await within(TELEGRAM_TIMEOUT_MS, async (signal) => {
+      const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: chat, text, parse_mode: "HTML" }),
+        signal,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (data.ok) return { ok: true };
+      const error = `HTTP ${response.status}: ${String(data.description || "").slice(0, 120)}`;
+      if (response.status === 429) return { error, retryAfter: data.parameters?.retry_after ?? 30 };
+      if (response.status === 400 || response.status === 403) return { error, permanent: true };
+      return { error };
+    });
+  } catch (e) {
+    return { error: String(e.name || "Error") + ": " + String(e.message || e).replace(token, "<token>").slice(0, 120) };
+  }
+}
+
+const KYIV_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv" });
+
+// A day or an outage notice gone is reported only once it stays gone for a few reads, so those reads must reach
+// dtek-brain even when nothing else changed.
+function confirming(baseline) {
+  return Object.keys(baseline?.absent || {}).length > 0 || (baseline?.clear_streak || 0) > 0;
+}
+
+function nextSend(outbox, now) {
+  if (!outbox || !outbox.length) return null;
+  return Math.min(...outbox.map((item) => Math.max(item.next || 0, now)));
+}
+
+async function readerClaims(request, now) {
+  const [, head, body, signature] = (request.headers.get("authorization") || "").match(/^Bearer ([\w-]+)\.([\w-]+)\.([\w-]+)$/) || [];
+  if (!head) return null;
+  try {
+    const key = await readerKey(json(new TextDecoder().decode(fromBase64url(head)))?.kid, now);
+    const signed = new TextEncoder().encode(`${head}.${body}`);
+    if (!key || !(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, fromBase64url(signature), signed))) return null;
+    const claims = json(new TextDecoder().decode(fromBase64url(body)));
+    const right = Object.entries(READER_CLAIMS).every(([name, value]) => claims[name] === value);
+    return right && claims.exp * 1000 > now ? claims : null;
+  } catch (e) {
+    console.warn(`reader: token not checked: ${e}`);
+    return null;
+  }
+}
+
+const fromBase64url = (text) =>
+  Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
+
+async function readerKey(id, now) {
+  if (!READER_KEYS.byId.has(id) && now - READER_KEYS.at >= READER_KEYS_MS) {
+    const { keys } = await within(GITHUB_TIMEOUT_MS, async (signal) =>
+      (await fetch(`${READER_ISSUER}/.well-known/jwks`, { signal })).json(),
+    );
+    const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+    READER_KEYS.byId = new Map(
+      await Promise.all(
+        keys
+          .filter((jwk) => jwk.kty === "RSA")
+          .map(async (jwk) => [jwk.kid, await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"])]),
+      ),
+    );
+    READER_KEYS.at = now;
+  }
+  return READER_KEYS.byId.get(id);
+}
+
+async function startReader(env, reader, now) {
+  let error = env.GITHUB_TOKEN ? null : "GITHUB_TOKEN is not set";
+  if (!error) {
+    try {
+      const response = await within(GITHUB_TIMEOUT_MS, (signal) =>
+        fetch(GITHUB_API, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${env.GITHUB_TOKEN}`,
+            accept: "application/vnd.github+json",
+            "x-github-api-version": "2022-11-28",
+            "user-agent": "dtek-edge",
+          },
+          body: JSON.stringify({ ref: "main" }),
+          signal,
+        }),
+      );
+      const text = await response.text();
+      if (!response.ok) error = `HTTP ${response.status}: ${text.slice(0, 120)}`;
+    } catch (e) {
+      error = String(e).slice(0, 120);
+    }
+  }
+  if (error) console.error(`reader: not started: ${error}`);
+  await putKv(env, "reader", { ...reader, busy_until: now + READER_START_MS, error }, now).run();
+}
+
+async function readerCall(env, run, body, now) {
+  const reads = (body.reads || []).filter((read) => WATCHED.includes(read.source));
+  for (const read of reads) await watcher(env, read.source).accept(read.source, read, run);
+  const { homes, edges, kv } = await allRows(env);
+  const wanted = WATCHED.filter((source) => readsWanted(env, homes[source], edges[source] || {}, now));
+  const reader = { run, began: kv.reader?.run === run ? kv.reader.began : now, strikes: kv.reader?.strikes || 0 };
+  let next = null;
+  let busy = 0;
+  if (env.PAUSED === "1") {
+    // Nothing is read.
+  } else if (!reads.length) {
+    next = 0;
+  } else if (reads.some((read) => !read.ok)) {
+    reader.strikes += 1;
+    busy = BACKOFF_MIN[Math.min(reader.strikes, BACKOFF_MIN.length) - 1] * 60 * 1000;
+  } else {
+    reader.strikes = 0;
+    if (wanted.length && now - reader.began < READER_MAX_MS) next = INTERVAL_MIN * 60 * 1000;
+  }
+  if (next) {
+    // No later than the lease's end, so that a takeover is not a whole interval late.
+    for (const source of wanted) {
+      const lease = (homes[source]?.at || 0) + LEASE_MS;
+      if (!edges[source]?.since && lease > now) next = Math.min(next, lease + 2000 - now);
+    }
+  }
+  if (next !== null) busy = next + READER_ROUND_MS;
+  await putKv(env, "reader", { ...reader, busy_until: now + busy }, now).run();
+  const sources = (wanted.length ? wanted : WATCHED).map((source) => ({
+    source,
+    url: `${SOURCES[source].site}/ua/shutdowns`,
+    ...address(env, source),
+  }));
+  return next === null ? { next_s: null } : { next_s: Math.round(next / 1000), sources };
+}
+
+export class Watcher extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    // Answered without waking the object.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  async fetch(request) {
+    const source = new URL(request.url).pathname.split("/").pop();
+    const body = this.ctx.getWebSockets().length < PAGES_MAX ? await pageBody(this.env, source, Date.now()) : null;
+    if (!body) return new Response("no read yet", { status: 503, headers: NO_CACHE });
+    await putKv(this.env, OPEN + source, 1, Date.now()).run();
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server);
+    server.send(body);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async tell(source) {
+    const pages = this.ctx.getWebSockets();
+    if (!pages.length) {
+      await this.env.DB.prepare("DELETE FROM kv WHERE name = ?").bind(OPEN + source).run();
+      // One may have come meanwhile.
+      if (this.ctx.getWebSockets().length) await putKv(this.env, OPEN + source, 1, Date.now()).run();
+      return;
+    }
+    const body = await pageBody(this.env, source, Date.now());
+    if (!body) return;
+    for (const page of pages) {
+      try {
+        page.send(body);
+      } catch {}
+    }
+  }
+
+  webSocketClose(page, code) {
+    try {
+      page.close(code === 1005 || code === 1006 ? 1000 : code);
+    } catch {}
+  }
+
+  mode() {
+    return modeOf(this.env);
+  }
+
+  async wakeToSend() {
+    const at = nextSend(await this.ctx.storage.get("outbox"), Date.now() + 500);
+    if (at === null) return;
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || alarm > at || alarm < Date.now() - ALARM_LATE_MS) await this.ctx.storage.setAlarm(at);
+  }
+
+  async claim(source) {
+    const reserve = this.mode() !== "off" ? await this.ctx.storage.get("reserve") : null;
+    if (!reserve) return { baseline: null };
+    const now = Date.now();
+    // Should the home service fail again before its next push, the reserve goes on from here, not from older.
+    await this.env.DB.batch([
+      this.env.DB.prepare(
+        "UPDATE home SET at = ?, body = json_set(coalesce(body, '{}'), '$.baseline', json(?)) WHERE source = ?",
+      ).bind(now, JSON.stringify(reserve.baseline), source),
+      setEdge(this.env, source, { since: null }),
+    ]);
+    await this.ctx.storage.delete("reserve");
+    console.warn(`${source}: claimed back; the reserve ran from ${iso(reserve.since)}, ${reserve.queued} messages`);
+    return { baseline: reserve.baseline, since: reserve.since, queued: reserve.queued };
+  }
+
+  async enqueue(source, items) {
+    const outbox = (await this.ctx.storage.get("outbox")) || [];
+    outbox.push(...items);
+    await this.ctx.storage.put({ source, outbox });
+    await this.wakeToSend();
+    return { queued: items.length };
+  }
+
+  // Never a token in the answer.
+  async status(source) {
+    const got = await this.ctx.storage.get(["reserve", "shadow", "outbox", "fact_update", "shown", "shadow_shown"]);
+    const { home, edge } = await rowsFor(this.env, source);
+    const reader = await this.env.DB.prepare("SELECT value FROM kv WHERE name = 'reader'").first();
+    const now = Date.now();
+    const push = home?.body || {};
+    const ago = (ms) => (ms ? Math.round((now - ms) / 1000) : null);
+    const turn = (state) => state && { since: state.since, updated_at: state.updated_at, queued: state.queued };
+    return {
+      mode: this.mode(),
+      home: home && {
+        age_s: ago(home.at),
+        heard_s: ago(home.alive_at),
+        chats: (push.chat_ids || []).length,
+        token: Boolean(push.token),
+        lang: push.lang,
+        notify_outages: push.notify_outages,
+        days: (push.baseline?.days || []).map((d) => d.date),
+        outage: Boolean(push.baseline?.outage),
+        power: push.power || null,
+        deye_token: Boolean(push.deye?.token),
+      },
+      reserve: turn(got.get("reserve")),
+      reserve_since: edge.since || null,
+      shadow: turn(got.get("shadow")),
+      shown: (got.get("shown") || []).map((d) => d.date),
+      shadow_shown: (got.get("shadow_shown") || []).map((d) => d.date),
+      outbox: (got.get("outbox") || []).length,
+      alarm: await this.ctx.storage.getAlarm(),
+      reader: json(reader?.value),
+      fact_update: got.get("fact_update") || null,
+      read_at: json(edge.read)?.read_at || null,
+      power: json(edge.power),
+      power_watched_from: edge.power_from || null,
+      page_at: edge.page_at || null,
+    };
+  }
+
+  async test(source, body) {
+    if (this.mode() !== "test") return { error: "MODE is not test" };
+    const { home } = await rowsFor(this.env, source);
+    if (!home?.body?.baseline) return { error: "no push from the home service yet" };
+    const baseline = structuredClone(home.body.baseline);
+    if (body.forget === "days" || body.forget === "all") Object.assign(baseline, { days: [], absent: {} });
+    if (body.forget === "outage" || body.forget === "all") Object.assign(baseline, { outage: null, clear_streak: 0 });
+    const shown = body.forget === "shown" || body.forget === "all" ? [] : home.body.baseline.days || [];
+    await this.ctx.storage.put({ source, shadow: { since: Date.now(), baseline, queued: 0 }, shadow_shown: shown });
+    return { ok: true, forgot: body.forget || "nothing" };
+  }
+
+  // Messages get runs of their own: a read and a few messages in one could pass the 10 ms of CPU.
+  async alarm() {
+    const source = await this.ctx.storage.get("source");
+    if (!source || this.env.PAUSED === "1") return;
+    try {
+      await this.send(source, (await rowsFor(this.env, source)).home);
+    } catch (e) {
+      console.error(`${source}: ${e}`);
+      await this.ctx.storage.setAlarm(Date.now() + 60 * 1000);
+      return;
+    }
+    await this.wakeToSend();
+  }
+
+  async accept(source, read, run) {
+    const got = await this.ctx.storage.get(["fact_update", "layout"]);
+    if (got.get("layout") !== LAYOUT) {
+      await this.ctx.storage.delete(OBSOLETE);
+      await this.ctx.storage.put("layout", LAYOUT);
+    }
+    const row = {
+      at: read.at,
+      source,
+      interval: INTERVAL_MIN,
+      ok: read.ok ? 1 : 0,
+      refreshed: 0,
+      challenged: read.http === 403 ? 1 : 0,
+      http: read.http,
+      iinfo: read.iinfo?.slice(0, 100),
+      ms: read.ms,
+      fact_changed: 0,
+      error: read.error?.slice(0, 300),
+      colo: `github:${run}`,
+    };
+    const writes = [];
+    if (read.ok) {
+      const { house } = read;
+      const reason = String(house.sub_type || "").trim();
+      const start = String(house.start_date || "").trim();
+      const end = String(house.end_date || "").trim();
+      Object.assign(row, {
+        groups: (house.sub_type_reason || []).join(","),
+        // Same test the site uses to show a notice instead of "no outage".
+        outage: reason || start || end ? `${start}|${end}` : "",
+        notice: reason ? `${house.type || ""}:${reason}`.slice(0, 120) : null,
+        updated_ts: read.house_ts,
+        fact_update: read.fact.update,
+        fact_changed: read.fact.update !== got.get("fact_update") ? 1 : 0,
+      });
+      await this.ctx.storage.put({ source, fact_update: read.fact.update });
+      Object.assign(row, await this.turn(source, read));
+      const kept = { house, house_ts: read.house_ts, read_at: read.at, fact: read.fact, names: read.names };
+      writes.push(setEdge(this.env, source, { read: JSON.stringify(kept) }));
+    }
+    const columns = Object.keys(row);
+    writes.push(
+      this.env.DB.prepare(`INSERT INTO runs (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).bind(
+        ...columns.map((c) => row[c] ?? null),
+      ),
+    );
+    await this.env.DB.batch(writes);
+    await this.wakeToSend();
+    if (read.ok && this.ctx.getWebSockets().length) await this.tell(source);
+  }
+
+  async turn(source, { house, house_ts, fact, names, at: now }) {
+    const { building } = address(this.env, source);
+    const mode = this.mode();
+    if (mode === "off") return { mode };
+    // No claim gets in between: a home that comes back gets the baseline of exactly what was queued.
+    return this.ctx.blockConcurrencyWhile(async () => {
+      try {
+        const { home, edge } = await rowsFor(this.env, source);
+        const push = home?.body || {};
+        if (!push.baseline) return { mode: "no push" };
+        const homeAge = home.at ? Math.round((now - home.at) / 1000) : null;
+        const got = await this.ctx.storage.get(["reserve", "shadow", "outbox", ...Object.values(SHOWN)]);
+        const homeInCharge = homeAge !== null && homeAge < LEASE_MIN * 60;
+        if (homeInCharge) {
+          if (got.get("reserve")) {
+            await setEdge(this.env, source, { since: null }).run();
+            await this.ctx.storage.delete("reserve");
+            console.warn(`${source}: the home service pushed without claiming; the reserve stops`);
+          }
+          if (mode !== "test") return { mode: "home", home_age: homeAge };
+        } else if (got.get("shadow")) {
+          await this.ctx.storage.delete("shadow");
+        }
+        const key = homeInCharge ? "shadow" : "reserve";
+        const state = got.get(key);
+        // The chats have seen home's baseline days (its messages and its mini app): starting from them, a takeover
+        // does not send today's schedule once more.
+        const seen = !state && Array.isArray(push.baseline.days) ? push.baseline.days : null;
+        const shown = seen || got.get(SHOWN[key]);
+        if (key === "reserve" && !edge.since) {
+          // Before anything is queued: from now on a claim comes to this object, and waits for this turn.
+          await setEdge(this.env, source, { since: state ? state.since : now }).run();
+        }
+        // dtek-brain only when something changed: a cold call of it costs well over the 10 ms of CPU.
+        const input = `${fact.update}|${KYIV_DATE.format(now)}|${JSON.stringify(house)}`;
+        if (state && state.input === input && !confirming(state.baseline) && shown !== undefined) {
+          return { mode: key, home_age: homeAge };
+        }
+        const reply = JSON.parse(
+          await this.env.BRAIN.process(
+            JSON.stringify({
+              source,
+              now,
+              building,
+              answer: { result: true, data: { [building]: house }, updateTimestamp: house_ts },
+              fact,
+              names,
+              baseline: state ? state.baseline : push.baseline,
+              fingerprint: push.fingerprint,
+              lang: push.lang,
+              notify_outages: push.notify_outages,
+              groups: push.groups || [],
+              shown: shown || [],
+            }),
+          ),
+        );
+        const { texts } = reply;
+        const chats = homeInCharge ? [] : push.chat_ids || [];
+        const outbox = got.get("outbox") || [];
+        for (const text of texts) {
+          for (const chat of chats) outbox.push({ chat: String(chat), text, expires: now + MESSAGE_TTL_MIN * 60 * 1000, attempts: 0 });
+        }
+        const queued = texts.length * chats.length;
+        if (!state) console.warn(`${source}: the ${key} takes over; last push ${homeAge} s ago`);
+        await this.ctx.storage.put({
+          [key]: { since: state ? state.since : now, baseline: reply.baseline, input, updated_at: now, queued: (state?.queued || 0) + queued },
+          [SHOWN[key]]: reply.shown || [],
+          outbox,
+        });
+        const said = texts.length ? JSON.stringify(texts) : null;
+        return { mode: key, home_age: homeAge, events: reply.events.length, queued, texts: said };
+      } catch (e) {
+        return { mode, error: `reserve: ${String(e).slice(0, 280)}` };
+      }
+    });
+  }
+
+  async send(source, home) {
+    const outbox = (await this.ctx.storage.get("outbox")) || [];
+    if (!outbox.length) return;
+    const token = home?.body?.token;
+    const now = Date.now();
+    const keep = [];
+    const held = new Set();
+    let tried = 0;
+    for (const item of outbox) {
+      if (item.expires <= now) {
+        console.error(`${source}: dropping a message to ${item.chat}, not delivered in time`);
+        continue;
+      }
+      if (!token || tried >= SEND_PER_RUN || held.has(item.chat) || (item.next || 0) > now) {
+        held.add(item.chat);
+        keep.push(item);
+        continue;
+      }
+      tried += 1;
+      const result = await telegram(token, item.chat, item.text);
+      if (result.ok) continue;
+      if (result.permanent) {
+        console.error(`${source}: message to ${item.chat} failed for good: ${result.error}`);
+        continue;
+      }
+      item.attempts += 1;
+      item.next = now + (result.retryAfter ?? Math.min(10 * 2 ** item.attempts, 600)) * 1000;
+      console.warn(`${source}: message to ${item.chat}: ${result.error}; again in ${Math.round((item.next - now) / 1000)} s`);
+      held.add(item.chat);
+      keep.push(item);
+    }
+    await this.ctx.storage.put("outbox", keep);
+  }
+}
+
+// As parse_battery at home.
+function percent(soc) {
+  return Number.isFinite(soc) ? `${Math.round(soc)}%` : "N/A";
+}
+
+async function vrmGet(env, path) {
+  if (!env.VRM_TOKEN) throw new Error("VRM_TOKEN is not set");
+  return within(VRM_TIMEOUT_MS, async (signal) => {
+    const response = await fetch(VRM_URL + path, { headers: { "x-authorization": `Token ${env.VRM_TOKEN}` }, signal });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`VRM ${path.split("?")[0]}: HTTP ${response.status}`);
+    }
+    return response.json();
+  });
+}
+
+async function vrmSite(env, kv, writes, now) {
+  if (env.VRM_SITE_ID) return env.VRM_SITE_ID;
+  if (kv.vrm_site) return kv.vrm_site;
+  const me = await vrmGet(env, "/users/me");
+  const sites = (await vrmGet(env, `/users/${me.user.id}/installations`)).records || [];
+  if (sites.length !== 1) throw new Error(`the VRM token sees ${sites.length} installations; set VRM_SITE_ID`);
+  kv.vrm_site = String(sites[0].idSite);
+  writes.push(putKv(env, "vrm_site", kv.vrm_site, now));
+  return kv.vrm_site;
+}
+
+// VRM attribute ids: 471 the AC input (0 n/a, 1 grid, 2 generator, 3 shore, 240 inverting), 144 the battery's SOC,
+// 243 its power (positive while charging). Not VRM's ~100 KB diagnostics: a run that read them took 18 ms of CPU.
+const VRM_GRID = "471";
+const VRM_SOC = "144";
+const VRM_BATTERY_W = "243";
+const AC_INPUTS = new Set([0, 1, 2, 3, 240]);
+
+// A grid value outside AC_INPUTS is one VRM averaged over a change.
+export function readGraph(data) {
+  const last = (id, ok) => {
+    const points = (data && data[id]) || [];
+    for (let i = points.length - 1; i >= 0; i--) {
+      const [at, value] = points[i];
+      if (ok(value)) return { at: at * 1000, value };
+    }
+    return null;
+  };
+  const grid = last(VRM_GRID, (v) => AC_INPUTS.has(v));
+  const soc = last(VRM_SOC, Number.isFinite);
+  const power = last(VRM_BATTERY_W, Number.isFinite);
+  return {
+    grid: grid ? grid.value === 1 || grid.value === 3 : null,
+    value: grid ? grid.value : null,
+    grid_at: grid ? grid.at : null,
+    soc: soc ? soc.value : null,
+    battery_w: power ? power.value : null,
+    battery_at: (soc || power)?.at ?? null,
+  };
+}
+
+async function readVictron(env, kv, writes, now) {
+  const before = kv.victron || null;
+  try {
+    const site = await vrmSite(env, kv, writes, now);
+    const end = Math.floor(now / 1000);
+    const ids = [VRM_GRID, VRM_SOC, VRM_BATTERY_W].map((id) => `attributeIds%5B%5D=${id}`).join("&");
+    const answer = await vrmGet(env, `/installations/${site}/widgets/Graph?${ids}&instance=0&start=${end - POWER_FRESH_MS / 1000}&end=${end}`);
+    const read = readGraph(answer.records?.data);
+    const unbroken = before && now - before.at <= VRM_UNBROKEN_MS && typeof before.grid === "boolean" && typeof read.grid === "boolean";
+    const since = !unbroken ? null : before.grid === read.grid ? before.grid_since ?? null : read.grid_at;
+    const victron = { at: now, ...read, grid_since: since };
+    kv.victron = victron;
+    writes.push(putKv(env, "victron", victron, now));
+    return victron;
+  } catch (e) {
+    console.warn(`victron: ${e}`);
+    noteFailure(kv, "victron", e);
+    return before;
+  }
+}
+
+function victronPower(victron, now) {
+  if (!victron || typeof victron.grid !== "boolean" || !(now - victron.grid_at <= POWER_FRESH_MS)) return null;
+  return { on: victron.grid, at: victron.grid_at, battery: percent(victron.soc) };
+}
+
+async function deyeLatest(base, token, serials) {
+  return within(DEYE_TIMEOUT_MS, async (signal) => {
+    const response = await fetch(`${base}/v1.0/device/latest`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ deviceList: serials }),
+      signal,
+    });
+    return response.json().catch(() => ({ success: false, code: `HTTP ${response.status}`, msg: "not JSON" }));
+  });
+}
+
+async function deyeToken(env, base, kv, writes, now) {
+  const { DEYE_APP_ID, DEYE_APP_SECRET, DEYE_EMAIL, DEYE_PASSWORD_SHA256 } = env;
+  if (!DEYE_APP_ID || !DEYE_APP_SECRET || !DEYE_EMAIL || !DEYE_PASSWORD_SHA256) return null;
+  if (kv.deye_token && kv.deye_token.until > now) return kv.deye_token.token;
+  const data = await within(DEYE_TIMEOUT_MS, async (signal) => {
+    const response = await fetch(`${base}/v1.0/account/token?appId=${encodeURIComponent(DEYE_APP_ID)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ appSecret: DEYE_APP_SECRET, email: DEYE_EMAIL, password: DEYE_PASSWORD_SHA256 }),
+      signal,
+    });
+    return response.json();
+  });
+  if (!data.success || !data.accessToken) throw new Error(`account/token: ${data.code} ${data.msg}`);
+  kv.deye_token = { token: data.accessToken, until: now + Math.max(0, Number(data.expiresIn || 0) * 1000 - DEYE_TOKEN_MARGIN_MS) };
+  writes.push(putKv(env, "deye_token", kv.deye_token, now));
+  console.log(`deye: a token of its own until ${iso(kv.deye_token.until)}`);
+  return data.accessToken;
+}
+
+async function readDeye(env, homes, kv, writes, now) {
+  const serials = deyeSerials(env);
+  for (const [name, error] of Object.entries(serials.failures)) {
+    console.warn(`deye: ${error}`);
+    noteFailure(kv, name, error);
+  }
+  const devices = Object.keys(SOURCES).flatMap((source) => deyeDevices(serials, source));
+  if (!devices.length || (kv.deye && now - kv.deye.at < DEYE_EVERY_MS)) return kv.deye || null;
+  const pushed = homes[DEYE_HOLDER]?.body?.deye;
+  const base = pushed?.base_url || DEYE_BASE_URL;
+  try {
+    const own = !(pushed?.token && pushed.expires_at > now);
+    let token = own ? await deyeToken(env, base, kv, writes, now) : pushed.token;
+    let data = token ? await deyeLatest(base, token, devices) : null;
+    if (data && !data.success && own) {
+      // A token of its own that Deye refuses (home got a new one, say): one more try.
+      kv.deye_token = null;
+      token = await deyeToken(env, base, kv, writes, now);
+      data = token ? await deyeLatest(base, token, devices) : null;
+    }
+    if (data && !data.success) throw new Error(`device/latest: ${data.code} ${data.msg}`);
+    if (!data) return kv.deye || null;
+    const before = kv.deye;
+    kv.deye = { at: now, items: data.deviceDataList || [] };
+    writes.push(putKv(env, "deye", kv.deye, now));
+    noteGridDay(env, homes, kv, before, kv.deye, writes, now);
+  } catch (e) {
+    console.warn(`deye: ${e}`);
+    noteFailure(kv, "deye", e);
+  }
+  return kv.deye || null;
+}
+
+// DEYE_RESERVE_NIGHT_START / _END's defaults at home.
+const GRID_DAY_HOURS = { night_start_h: 23, night_end_h: 7 };
+// As GridDay.MAX_GAP at home.
+const GRID_DAY_GAP_MS = 10 * 60 * 1000;
+const KYIV_HOUR = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Kyiv", hour: "numeric", hourCycle: "h23" });
+
+function gridCounter(item) {
+  const at = Number(item?.collectionTime) * 1000;
+  const point = (item?.dataList || []).find((p) => p.key === "DailyEnergyPurchased");
+  const kwh = parseFloat(point?.value);
+  return Number.isFinite(at) && at > 0 && Number.isFinite(kwh) ? { at, kwh } : null;
+}
+
+// As GridDay.follow at home (app/inverter/grid_day.py): change both together.
+export function followGridDay(kept, before, after, hours) {
+  const a = gridCounter(before);
+  const b = gridCounter(after);
+  if (!a || !b || b.at - a.at > GRID_DAY_GAP_MS) return kept;
+  const day = KYIV_DATE.format(b.at);
+  if (KYIV_DATE.format(a.at) !== day) return kept;
+  const [from, to] = [a.at, b.at].map((at) => parseInt(KYIV_HOUR.format(at), 10));
+  let next = kept;
+  for (const hour of [hours.night_end_h, hours.night_start_h]) {
+    if (from < hour && hour <= to) next = { day, marks: { ...(next?.day === day ? next.marks : {}), [hour]: a.kwh } };
+  }
+  return next;
+}
+
+function noteGridDay(env, homes, kv, before, after, writes, now) {
+  const kept = { ...(kv.grid_day || {}) };
+  const { inverter } = deyeSerials(env);
+  let noted = false;
+  for (const source of Object.keys(SOURCES)) {
+    if (!SOURCES[source].inverter) continue;
+    const pushed = homes[source]?.body?.inverter?.grid_day || {};
+    const hours = {
+      night_start_h: pushed.night_start_h ?? GRID_DAY_HOURS.night_start_h,
+      night_end_h: pushed.night_end_h ?? GRID_DAY_HOURS.night_end_h,
+    };
+    const find = (deye) => (deye?.items || []).find((item) => item.deviceSn === inverter);
+    const was = kept[source] || null;
+    const next = followGridDay(was, find(before), find(after), hours);
+    if (next === was) continue;
+    kept[source] = next;
+    noted = true;
+    console.log(`${source}: grid today at the tariff hours ${JSON.stringify(next)}`);
+  }
+  if (!noted) return;
+  kv.grid_day = kept;
+  writes.push(putKv(env, "grid_day", kept, now));
+}
+
+function inverterPower(deye, sn, now) {
+  const item = (deye?.items || []).find((it) => it.deviceSn === sn);
+  const at = Number(item?.collectionTime) * 1000;
+  if (!item || !(now - at <= POWER_FRESH_MS)) return null;
+  const values = Object.fromEntries((item.dataList || []).map((point) => [point.key, point.value]));
+  const gridV = [values.GridVoltageL1L2, values.GridVoltageL1].map(parseFloat).find(Number.isFinite);
+  return { on: gridV !== undefined && gridV >= DEYE_MIN_GRID_V, at, battery: percent(parseFloat(values.SOC)) };
+}
+
+async function watchPower(env, now, homes, edges, kv) {
+  const mode = modeOf(env);
+  const watch = {};
+  const wanted = {};
+  for (const source of WATCHED) {
+    const heard = homes[source]?.alive_at;
+    watch[source] = mode !== "off" && Boolean(heard) && now - heard >= LEASE_MS;
+    wanted[source] = pageWanted(edges[source], now);
+  }
+  const writes = [];
+  const page = (source, key) => wanted[source] && !pushedFresh(homes[source], key, now);
+  const victron = watch.kem || page("kem", "victron") ? await readVictron(env, kv, writes, now) : null;
+  const deye = watch.krem || page("kem", "deye_items") || page("krem", "deye_items")
+    ? await readDeye(env, homes, kv, writes, now)
+    : null;
+  for (const source of WATCHED) {
+    const edge = edges[source] || {};
+    if (!watch[source]) {
+      if (edge.power_from) {
+        writes.push(setEdge(env, source, { power_from: null }));
+        console.warn(`${source}: the home service is back; the reserve stops watching the power`);
+      }
+      continue;
+    }
+    const observed = SOURCES[source].power === "victron" ? victronPower(victron, now) : inverterPower(deye, deyeSerials(env).inverter, now);
+    try {
+      await judgePower(env, source, homes[source], edge, observed, now, writes);
+    } catch (e) {
+      console.error(`${source}: power: ${e}`);
+    }
+  }
+  if (writes.length) await env.DB.batch(writes);
+}
+
+async function readSun(env, now, homes, kv) {
+  const source = Object.keys(SOURCES).find((name) => SOURCES[name].inverter);
+  const from = homes[source]?.body?.inverter?.sun_source;
+  if (!from || (kv.sun && now - kv.sun.at < SUN_EVERY_MS)) return;
+  const hourly = await within(SUN_TIMEOUT_MS, async (signal) => {
+    const response = await fetch(`${SUN_URL}?${new URLSearchParams(from.query)}`, { signal });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return (await response.json()).hourly;
+  });
+  if (!hourly?.time?.length) throw new Error("an empty answer");
+  await putKv(env, "sun", { at: now, hourly, pv_per_gti: from.pv_per_gti }, now).run();
+}
+
+function noteFailure(kv, name, e) {
+  kv.failures = { ...kv.failures, [name]: String(e?.message || e).slice(0, 100) };
+}
+
+async function checkPower(env, now, homes, kv) {
+  const writes = [];
+  const [victron, deye] = [await readVictron(env, kv, writes, now), await readDeye(env, homes, kv, writes, now)];
+  const before = kv.power_check || {};
+  const found = {};
+  for (const source of WATCHED) {
+    const [name, reading] = SOURCES[source].power === "victron" ? ["victron", victron] : ["deye", deye];
+    const observed = name === "victron" ? victronPower(victron, now) : inverterPower(deye, deyeSerials(env).inverter, now);
+    const error = kv.failures?.[name] || (observed ? null : reading ? "no fresh reading" : "no access") ||
+      (SOURCES[source].batteries && kv.failures?.batteries);
+    if (!error) continue;
+    // The first error is kept: a text that changes would be a new alert each time.
+    found[source] = { since: now, error, ...before[source], fails: (before[source]?.fails || 0) + 1 };
+    console.warn(`${source}: power check failed (${found[source].fails}): ${error}`);
+  }
+  kv.power_check = found;
+  writes.push(putKv(env, "power_check", found, now));
+  await env.DB.batch(writes);
+}
+
+const readAt = (edge) => json(edge?.read)?.read_at || 0;
+
+// The first error since then: a text that changes would be a new alert each time.
+async function troublesOf(env, source, now) {
+  const [edge, kv] = await env.DB.batch([
+    env.DB.prepare("SELECT json_extract(read, '$.read_at') AS read_at FROM edge WHERE source = ?").bind(source),
+    env.DB.prepare("SELECT name, value FROM kv WHERE name IN ('power_check', 'reader')"),
+  ]);
+  const { power_check, reader } = Object.fromEntries(kv.results.map((row) => [row.name, json(row.value)]));
+  const found = [];
+  const last = edge.results[0]?.read_at;
+  if (last && now - last > READ_LATE_MS) {
+    const failed = await env.DB.prepare("SELECT error FROM runs WHERE source = ? AND at > ? AND ok = 0 ORDER BY at LIMIT 1")
+      .bind(source, last).first();
+    const error = failed?.error || (reader?.error ? `the reader does not start: ${reader.error}` : "the reader brings nothing");
+    found.push({ what: "DTEK", since: last, error: error.slice(0, 100) });
+  }
+  const power = power_check?.[source];
+  if (power?.fails >= POWER_CHECK_FAILS) found.push({ what: "power", since: power.since, error: power.error });
+  return found;
+}
+
+async function judgePower(env, source, home, edge, observed, now, writes) {
+  const push = home?.body || {};
+  let state = json(edge.power);
+  let from = edge.power_from || null;
+  if (!from) {
+    from = now;
+    state = push.power || null;
+    const last = state ? `${state.on ? "on" : "off"} since ${iso(state.since)}` : "none";
+    console.warn(`${source}: the home service is away; the reserve watches the power (its last state: ${last})`);
+  }
+  const keep = (next) => {
+    if (from !== edge.power_from || JSON.stringify(next) !== edge.power) {
+      writes.push(setEdge(env, source, { power: next ? JSON.stringify(next) : null, power_from: from }));
+    }
+  };
+  if (!observed || (state && state.on === observed.on)) return keep(state);
+  if (!state) {
+    console.warn(`${source}: power first seen ${observed.on ? "on" : "off"} at ${iso(observed.at)}`);
+    return keep({ on: observed.on, since: Math.min(observed.at, now), first: true });
+  }
+  const { building } = address(env, source);
+  const read = json(edge.read);
+  const context =
+    read && (!push.baseline || !home.at || read.read_at >= home.at)
+      ? {
+          answer: { result: true, data: { [building]: read.house }, updateTimestamp: read.house_ts },
+          fact: read.fact,
+          names: read.names,
+          read_at: read.read_at,
+        }
+      : push.baseline
+        ? { baseline: push.baseline, read_at: home.at }
+        : {};
+  const reply = JSON.parse(
+    await env.BRAIN.power(JSON.stringify({ source, now, lang: push.lang || "uk", building, groups: push.groups || [], ...context, state, observed })),
+  );
+  const items = [];
+  for (const text of reply.texts) {
+    for (const chat of push.chat_ids || []) items.push({ chat: String(chat), text, expires: now + POWER_TTL_MIN * 60 * 1000, attempts: 0 });
+  }
+  // Queued before the state is kept: rather repeated next minute than lost.
+  if (items.length) await watcher(env, source).enqueue(source, items);
+  keep(reply.state);
+  console.warn(`${source}: power ${observed.on ? "back" : "gone"} at ${iso(observed.at)} (${observed.battery}); ${items.length} messages`);
+}
+
+export function newerVictron(own, pushed) {
+  if (!own && !pushed) return null;
+  const pick = (at) => ((pushed?.[at] || 0) > (own?.[at] || 0) ? pushed : own);
+  const grid = pick("grid_at");
+  const battery = pick("battery_at");
+  return {
+    grid: grid?.grid ?? null,
+    grid_since: grid?.grid_since ?? null,
+    grid_at: grid?.grid_at ?? null,
+    soc: battery?.soc ?? null,
+    battery_w: battery?.battery_w ?? null,
+    battery_at: battery?.battery_at ?? null,
+  };
+}
+
+export function newerItems(...lists) {
+  const by = new Map();
+  for (const item of lists.flat()) {
+    const was = item?.deviceSn ? by.get(item.deviceSn) : undefined;
+    if (item?.deviceSn && (!was || Number(item.collectionTime) > Number(was.collectionTime))) by.set(item.deviceSn, item);
+  }
+  return [...by.values()];
+}
+
+async function pageBody(env, source, now) {
+  const [edgeRow, homeRow, kvRows] = await env.DB.batch([
+    env.DB.prepare("SELECT read, power FROM edge WHERE source = ?").bind(source),
+    env.DB.prepare("SELECT at, alive_at, body FROM home WHERE source = ?").bind(source),
+    env.DB.prepare("SELECT name, value FROM kv WHERE name IN ('victron', 'deye', 'grid_day', 'sun')"),
+  ]);
+  const edge = edgeRow.results[0] || {};
+  const read = json(edge.read);
+  const push = json(homeRow.results[0]?.body) || {};
+  const pushedAt = homeRow.results[0]?.at || 0;
+  const pushed = push.snapshot && pushedAt && (!read || pushedAt > read.read_at) ? push.snapshot : null;
+  if (!read && !pushed) return null;
+  const kv = Object.fromEntries(kvRows.results.map((row) => [row.name, json(row.value)]));
+  const { building } = address(env, source);
+  let victron = null;
+  const v = SOURCES[source].victron ? newerVictron(kv.victron, push.victron) : null;
+  if (v) {
+    const agreeing = [json(edge.power), push.power].find((p) => p && p.on === v.grid);
+    victron = { ...v, grid_since: v.grid_since ?? agreeing?.since ?? null };
+  }
+  const serials = deyeSerials(env);
+  const mine = new Set(deyeDevices(serials, source));
+  const items = newerItems(kv.deye?.items || [], push.deye_items || []).filter((item) => mine.has(item.deviceSn));
+  const deye = mine.size && items.length && {
+    items,
+    batteries: SOURCES[source].batteries ? serials.batteries : [],
+    main: SOURCES[source].inverter ? serials.inverter : null,
+    min_grid_voltage: DEYE_MIN_GRID_V,
+  };
+  const dtek = pushed
+    ? { snapshot: pushed, read_at: pushedAt }
+    : {
+        building,
+        answer: { result: true, data: { [building]: read.house }, updateTimestamp: read.house_ts },
+        fact: read.fact,
+        names: read.names,
+        read_at: read.read_at,
+      };
+  return env.BRAIN.page(
+    JSON.stringify({
+      source,
+      now,
+      ...dtek,
+      groups: push.groups || [],
+      lang: push.lang || "uk",
+      victron,
+      deye: deye || null,
+      inverter: SOURCES[source].inverter ? push.inverter || null : null,
+      grid_day: SOURCES[source].inverter ? kv.grid_day?.[source] || null : null,
+      sun: SOURCES[source].inverter && kv.sun?.at > (homeRow.results[0]?.alive_at || 0) ? kv.sun : null,
+      powers: SOURCES[source].inverter ? [json(edge.power), push.power || null] : [],
+    }),
+  );
+}
+
+// As webapp in app/api.py.
+const pageOf = (source) => PAGE_HTML.replace('data-source=""', `data-source="${source}"`);
+
+async function standIn(request, env, source) {
+  let origin = null;
+  try {
+    origin = await within(ORIGIN_TIMEOUT_MS, (signal) => fetch(request, { signal }));
+  } catch {}
+  if (origin && !ORIGIN_DOWN.has(origin.status)) return origin;
+  if (request.method !== "GET") return origin || new Response("dtek-service is away", { status: 503, headers: NO_CACHE });
+  await origin?.body?.cancel();
+  // Only a page served here marks demand, so nothing on workers.dev can make the reserve read.
+  try {
+    const now = Date.now();
+    await env.DB.prepare(
+      "INSERT INTO edge (source, page_at) VALUES (?, ?) ON CONFLICT (source) DO UPDATE SET page_at = excluded.page_at " +
+        "WHERE edge.page_at IS NULL OR edge.page_at < ?",
+    ).bind(source, now, now - PAGE_MARK_MS).run();
+  } catch (e) {
+    console.warn(`${source}: page not marked: ${e}`);
+  }
+  return new Response(pageOf(source), { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
+}
+
+// Called every minute by the cron: only an object with a page open (noted in kv) may be woken.
+async function tellPages(env, source, kv) {
+  if (!kv[OPEN + source]) return;
+  try {
+    await watcher(env, source).tell(source);
+  } catch (e) {
+    console.warn(`${source}: open pages not told: ${e}`);
+  }
+}
+
+async function pageData(request, env, source) {
+  if (request.headers.get("upgrade") === "websocket") {
+    if (request.headers.get("origin") !== `https://${PAGES_HOST}`) return new Response("forbidden", { status: 403 });
+    return watcher(env, source).fetch(request);
+  }
+  // The page's fallback when the account's Durable Objects are refused: from D1 alone.
+  const cors = { "access-control-allow-origin": `https://${PAGES_HOST}` };
+  const held = PAGE_HELD.get(source);
+  let body = held && Date.now() - held.at < PAGE_CACHE_MS ? held.body : null;
+  try {
+    if (!body) {
+      body = await pageBody(env, source, Date.now());
+      if (body) PAGE_HELD.set(source, { at: Date.now(), body });
+    }
+  } catch (e) {
+    console.error(`${source}: page: ${e}`);
+  }
+  if (!body) return new Response("no read yet", { status: 503, headers: { ...cors, ...NO_CACHE } });
+  return new Response(body, { headers: { "content-type": "application/json", ...cors, ...NO_CACHE } });
+}
+
+// As _extras in app/edge.py.
+const ALIVE_KEYS = ["power", "victron", "deye_items", "inverter"];
+
+async function homePush(env, source, body, now) {
+  if (body.alive) {
+    const keys = ALIVE_KEYS.filter((key) => body[key] != null);
+    const kept = Object.fromEntries(keys.map((key) => [key, body[key]]));
+    const sets = keys.map((key) => `'$.${key}', json(?)`).join(", ");
+    const values = keys.map((key) => JSON.stringify(body[key]));
+    const writes = [
+      env.DB.prepare(
+        "INSERT INTO home (source, alive_at, body) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET " +
+          `alive_at = excluded.alive_at${keys.length ? `, body = json_set(coalesce(home.body, '{}'), ${sets})` : ""}`,
+      ).bind(source, now, keys.length ? JSON.stringify(kept) : null, ...values),
+    ];
+    if (typeof body.known !== "number") {
+      await env.DB.batch(writes);
+      return { ok: true };
+    }
+    const [, edgeRow, homeRow] = await env.DB.batch([
+      ...writes,
+      env.DB.prepare("SELECT read FROM edge WHERE source = ?").bind(source),
+      env.DB.prepare("SELECT at FROM home WHERE source = ?").bind(source),
+    ]);
+    const read = json(edgeRow.results[0]?.read);
+    const known = Math.max(body.known, homeRow.results[0]?.at || 0);
+    return read && read.read_at > known ? { ok: true, read } : { ok: true };
+  }
+  await env.DB.prepare(
+    "INSERT INTO home (source, at, alive_at, body) VALUES (?, ?, ?, ?) ON CONFLICT (source) DO UPDATE SET " +
+      "at = excluded.at, alive_at = excluded.alive_at, body = excluded.body",
+  ).bind(source, now, now, JSON.stringify(body)).run();
+  return { ok: true, troubles: await troublesOf(env, source, now) };
+}
+
+async function claimedMarks(env, source) {
+  if (!SOURCES[source].inverter) return null;
+  const row = await env.DB.prepare("SELECT value FROM kv WHERE name = 'grid_day'").first();
+  return json(row?.value)?.[source] || null;
+}
+
+async function claimSource(env, source, body, now) {
+  const grid_day = await claimedMarks(env, source);
+  return { ...(await claimTurn(env, source, body, now)), grid_day };
+}
+
+async function claimTurn(env, source, body, now) {
+  const { home, edge } = await rowsFor(env, source);
+  if (body.power) {
+    const watched = edge.power_from ? json(edge.power) : null;
+    // A state only first seen here has no known since, and home's own is better.
+    const left = watched && !watched.first ? { on: watched.on, since: watched.since } : null;
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO home (source, alive_at) VALUES (?, ?) ON CONFLICT (source) DO UPDATE SET alive_at = excluded.alive_at",
+      ).bind(source, now),
+      setEdge(env, source, { power_from: null }),
+    ]);
+    if (left) console.warn(`${source}: the power claimed back, watched here from ${iso(edge.power_from)}; ${left.on ? "on" : "off"} since ${iso(left.since)}`);
+    return { power: left, since: edge.power_from || null };
+  }
+  const near = !home?.at || now - home.at >= LEASE_MS - CLAIM_MARGIN_MS;
+  if (modeOf(env) === "off" || (!edge.since && !near)) return { baseline: null };
+  return watcher(env, source).claim(source);
+}
+
+function watcher(env, source) {
+  return env.WATCHER.get(env.WATCHER.idFromName(source), { locationHint: LOCATION_HINT });
+}
+
+function authorized(request, env) {
+  if (!env.EDGE_KEY) return false;
+  const given = new TextEncoder().encode(request.headers.get("authorization") || "");
+  const wanted = new TextEncoder().encode(`Bearer ${env.EDGE_KEY}`);
+  return given.byteLength === wanted.byteLength && crypto.subtle.timingSafeEqual(given, wanted);
+}
+
+async function prune(env, now) {
+  const cutoff = now - KEEP_DAYS * 24 * 3600 * 1000;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM runs WHERE at < ?").bind(cutoff),
+  ]);
+}
+
+export default {
+  async scheduled(controller, env) {
+    const now = Date.now();
+    const at = new Date(controller.scheduledTime);
+    const { homes, edges, kv } = await allRows(env);
+    const wanted = WATCHED.filter((source) => readsWanted(env, homes[source], edges[source] || {}, now));
+    const minute = env.PAUSED !== "1" && at.getUTCMinutes() === CHECK_MINUTE;
+    const check = minute && at.getUTCHours() % CHECK_EVERY_H === 0;
+    const again = minute && WATCHED.some((source) => now - readAt(edges[source]) > READ_AGAIN_MS);
+    if ((wanted.length || check || again) && !(kv.reader?.busy_until > now)) {
+      const pushed = (source) => (homes[source]?.at ? `${Math.round((now - homes[source].at) / 1000)} s ago` : "never");
+      console.warn(`reader: started ${wanted.length ? `for ${wanted.map((s) => `${s} (last good push ${pushed(s)})`).join(", ")}` : "as a check"}`);
+      try {
+        await startReader(env, kv.reader || {}, now);
+      } catch (e) {
+        console.error(`reader: ${e}`);
+      }
+    }
+    if (env.PAUSED !== "1") {
+      const hourly = minute && Object.keys(kv.power_check || {}).length > 0;
+      const alive = WATCHED.every((source) => homes[source]?.alive_at && now - homes[source].alive_at < LEASE_MS);
+      try {
+        // Away, watchPower reads both itself.
+        if ((check || hourly) && alive) await checkPower(env, now, homes, kv);
+      } catch (e) {
+        console.error(`power check: ${e}`);
+      }
+      try {
+        if (minute) await readSun(env, now, homes, kv);
+      } catch (e) {
+        console.warn(`sun: ${e}`);
+      }
+      try {
+        await watchPower(env, now, homes, edges, kv);
+      } catch (e) {
+        console.error(`power: ${e}`);
+      }
+      // Every minute, as what a page says also goes by the time.
+      for (const source of WATCHED) await tellPages(env, source, kv);
+    }
+    if (at.getUTCHours() === 3 && at.getUTCMinutes() === 0) await prune(env, now);
+  },
+
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const page = pageSource(url);
+    if (page) return standIn(request, env, page);
+    const data = url.pathname.match(/^\/page\/([a-z]+)$/);
+    if (request.method === "GET" && data && SOURCES[data[1]]?.page) return pageData(request, env, data[1]);
+    if (request.method === "POST" && url.pathname === "/reader") {
+      const now = Date.now();
+      const claims = await readerClaims(request, now);
+      if (!claims) return new Response("unauthorized", { status: 401 });
+      return Response.json(await readerCall(env, claims.run_id, (await request.json().catch(() => null)) || {}, now));
+    }
+    const match = url.pathname.match(/^\/(home|claim|status|test)\/([a-z]+)$/);
+    if (request.method !== "POST" || !match || !SOURCES[match[2]]) return new Response("not found", { status: 404 });
+    if (!authorized(request, env)) return new Response("unauthorized", { status: 401 });
+    const [, action, source] = match;
+    const body = (await request.json().catch(() => null)) || {};
+    const now = Date.now();
+    const result =
+      action === "home" ? await homePush(env, source, body, now)
+      : action === "claim" ? await claimSource(env, source, body, now)
+      : action === "test" ? await watcher(env, source).test(source, body)
+      : await watcher(env, source).status(source);
+    return Response.json(result);
+  },
+};

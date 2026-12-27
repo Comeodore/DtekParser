@@ -1,0 +1,31 @@
+// A record of dtek-edge's settings, changed by hand in the Cloudflare API or dashboard; nothing applies this file.
+// The Watcher's Durable Object namespace is named dtek-watch-test_Watcher: it is the live one.
+// Secrets: KEM_STREET KEM_BUILDING KREM_SETTLEMENT KREM_STREET KREM_BUILDING EDGE_KEY DEYE_APP_ID DEYE_APP_SECRET
+// DEYE_EMAIL DEYE_PASSWORD_SHA256 DEYE_BATTERIES DEYE_DEVICE_SN VRM_TOKEN GITHUB_TOKEN.
+// dtek-brain: compatibility_date 2026-10-01, compatibility_flags python_workers and disable_python_external_sdk,
+// no bindings, no workers.dev.
+{
+  "name": "dtek-edge",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vars": { "MODE": "live", "VRM_SITE_ID": "514696" },
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": { "bindings": [{ "name": "WATCHER", "class_name": "Watcher" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Watcher"] }],
+  "services": [{ "binding": "BRAIN", "service": "dtek-brain" }],
+  // They fail open (request_limit_fail_open, set by hand): past the daily Workers limit they go straight to the tunnel.
+  "routes": [
+    { "pattern": "schedule.comeodore.services/kem", "zone_name": "comeodore.services" },
+    { "pattern": "schedule.comeodore.services/krem", "zone_name": "comeodore.services" }
+  ],
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dtek-edge",
+      "database_id": "b9ec3211-81ab-4251-b9cd-bceb03fefe13"
+    }
+  ]
+}
