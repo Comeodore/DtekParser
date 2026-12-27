@@ -1,0 +1,1448 @@
+<!DOCTYPE html>
+<html lang="uk" data-source="">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <meta name="color-scheme" content="dark light">
+    <title>DTEK Status</title>
+    <script src="https://telegram.org/js/telegram-web-app.js?v=8.0"></script>
+    <style>
+        :root {
+            --card-bg: var(--tg-theme-secondary-bg-color, #2c2c2e);
+            --text-primary: var(--tg-theme-text-color, #fff);
+            --text-secondary: var(--tg-theme-hint-color, #98989f);
+            --text-on: #30d158;
+            --text-off: #ff6961;
+            --warn: #ff9f0a;
+            --ribbon-off: rgba(255, 105, 97, 0.6);
+            --sun: #ffd60a;
+            --night: #7d7aff;
+            --track: rgba(127, 127, 127, 0.16);
+            --wire: rgba(127, 127, 127, 0.28);
+            --spacing-sm: 8px;
+            --spacing-md: 12px;
+            --spacing-lg: 16px;
+            --ease: cubic-bezier(0.22, 1, 0.36, 1);
+            --t-fast: 150ms;
+            --t-base: 280ms;
+            --t-slow: 600ms;
+        }
+
+        html.light {
+            --text-on: #248a3d;
+            --text-off: #d0342c;
+            --ribbon-off: rgba(208, 52, 44, 0.45);
+            --sun: #c99700;
+            --night: #5856d6;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: 'Kem Zen Hei', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+            background: var(--tg-theme-bg-color, #1c1c1e);
+            color: var(--text-primary);
+            min-height: 100vh;
+            min-height: 100dvh;
+            padding: var(--spacing-lg);
+            padding-bottom: calc(var(--spacing-lg) + env(safe-area-inset-bottom, 0));
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 480px;
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-md);
+        }
+
+        .card {
+            position: relative;
+            background: var(--card-bg);
+            border-radius: 18px;
+            padding: var(--spacing-lg);
+        }
+
+        .empty-state {
+            text-align: center;
+            color: var(--text-secondary);
+            padding: var(--spacing-lg) 0;
+            font-size: 14px;
+        }
+
+        .toast {
+            position: fixed;
+            bottom: calc(80px + env(safe-area-inset-bottom, 0));
+            left: 50%;
+            transform: translateX(-50%) translateY(100px);
+            padding: var(--spacing-md) var(--spacing-lg);
+            border-radius: 12px;
+            font-size: 14px;
+            opacity: 0;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            z-index: 1000;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+            color: #fff;
+            background: rgba(255, 69, 58, 0.9);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+        }
+
+        .toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        .notice {
+            font-size: 14px;
+            line-height: 1.4;
+            border-left: 3px solid var(--warn);
+        }
+
+        .notice.muted {
+            color: var(--text-secondary);
+            border-left-color: rgba(84, 84, 88, 0.35);
+        }
+
+        #days {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-md);
+        }
+
+        /* WenQuanYi Zen Hei 0.9.45, GPL-2 with font embedding exception. One weight declared for all: no faux bold. */
+        @font-face {
+            font-family: 'Kem Zen Hei';
+            font-weight: 100 900;
+            src: url(data:font/woff2;base64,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) format('woff2');
+        }
+
+        .now { overflow: hidden; }
+        .now.on, .now.off { --text-secondary: rgba(255, 255, 255, 0.78); color: #fff; }
+        .now.on { background: #1f7a3f; }
+        .now.off { background: #a93a32; }
+        .now-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+        .now-title { font-size: 28px; line-height: 1.15; letter-spacing: -0.5px; }
+        .now-tag { font-size: 14px; white-space: nowrap; }
+        .now-sub, .next-sub, .now-notice, .now-updated { font-size: 14px; line-height: 1.4; color: var(--text-secondary); }
+        .now-sub { margin-top: 2px; }
+        .next, .now-notice {
+            margin-top: var(--spacing-md);
+            padding-top: var(--spacing-md);
+            border-top: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        .next { position: relative; }
+        .next-title { font-size: 20px; line-height: 1.25; letter-spacing: -0.2px; }
+        .next-sub { margin-top: 1px; }
+        .next-sub, .now-notice { padding-right: 60px; text-wrap: balance; }
+        .now-updated {
+            --pad: 13px;
+            position: absolute;
+            right: calc(var(--spacing-lg) - var(--pad));
+            bottom: calc(var(--spacing-lg) - var(--pad));
+            padding: var(--pad);
+            border: 0;
+            background: none;
+            font-family: inherit;
+            cursor: pointer;
+            touch-action: manipulation;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+        }
+        .now-updated svg {
+            width: 12px;
+            height: 12px;
+            margin-right: 1px;
+            vertical-align: -1px;
+            opacity: 0.8;
+            transition: transform var(--t-fast) var(--ease);
+        }
+        .now-updated:active svg { transform: scale(0.9); }
+
+        .on { color: var(--text-on); }
+        .off { color: var(--text-off); }
+        .sun { color: var(--sun); }
+        .night { color: var(--night); }
+        .warn, .day-note.warn { color: var(--warn); }
+        .idle { color: var(--text-secondary); }
+        .energy.stale { opacity: 0.5; }
+        .sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; }
+        .ring { display: block; width: 64px; height: 64px; margin: 0 auto 6px; fill: none; stroke: currentColor; stroke-width: 5; stroke-linecap: round; }
+        .ring .track { stroke: var(--track); }
+        .ring .arc.day { color: #34c759; }
+        .ring .arc.sun { color: #ffd60a; }
+        .ring .icon { stroke-width: 2; stroke-linejoin: round; }
+        .source-value { font-size: 20px; line-height: 24px; letter-spacing: -0.3px; white-space: nowrap; }
+        .source-sub { height: 17px; font-size: 13px; line-height: 17px; white-space: nowrap; }
+        .wires { position: relative; height: 58px; margin-top: 4px; }
+        .wires svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+        .wires .idle { color: var(--wire); }
+        .load {
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 0 16px;
+            border-radius: 16px;
+            font-size: 17px;
+            line-height: 32px;
+            white-space: nowrap;
+            /* Opaque: the wires end under it. */
+            background: linear-gradient(rgba(127, 127, 127, 0.2), rgba(127, 127, 127, 0.2)) var(--card-bg);
+        }
+        .load b { font-weight: normal; }
+        .load span { margin-right: 6px; font-size: 13px; color: var(--text-secondary); }
+        .energy-foot { display: flex; justify-content: space-between; margin-top: 16px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+        @media (max-width: 340px) { .energy-foot { font-size: 12px; } }
+        .packs {
+            display: grid;
+            grid-auto-flow: column;
+            grid-auto-columns: minmax(0, 1fr);
+            gap: var(--spacing-sm);
+            text-align: center;
+        }
+        .pack.stale { opacity: 0.5; }
+        .pack-name { position: relative; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+        .pack-dot { width: 5px; height: 5px; border-radius: 50%; background: #30d158; margin: 1px 6px 0; flex: none; }
+        .pack-soc { font-size: 24px; line-height: 1.2; letter-spacing: -0.4px; margin-top: 3px; }
+        .pack-soc.low { color: var(--warn); }
+        .pack-flow { font-size: 13px; color: var(--text-secondary); margin-top: 1px; }
+        .pack-flow.in { color: var(--text-on); }
+        .pack-flow.out { color: var(--text-off); }
+
+        .day { position: relative; }
+        .day-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+        .day-name { font-size: 17px; letter-spacing: -0.2px; }
+        .day-note { font-size: 13px; color: var(--text-secondary); }
+        .day-note b { color: var(--text-on); }
+        .day-line { font-size: 13px; color: var(--text-secondary); margin: var(--spacing-md) 0 var(--spacing-sm); }
+        .day-foot { margin-top: 14px; }
+        .ribbon:not(.hidden) + .ribbon { margin-top: 18px; }
+        .ribbon-bar { position: relative; height: 24px; }
+        .ribbon-seg, .ribbon-past { position: absolute; top: 0; bottom: 0; }
+        .ribbon-seg::before { content: ''; position: absolute; left: 1px; right: 1px; }
+        .ribbon-seg.on::before { top: 0; bottom: 0; border-radius: 12px; background: #34c759; }
+        .ribbon-seg.off::before { top: calc(50% - 1.5px); height: 3px; border-radius: 2px; background: var(--ribbon-off); }
+        .ribbon-length {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 12px;
+            line-height: 16px;
+            white-space: nowrap;
+            color: #04260f;
+        }
+        .ribbon-length.over, .ribbon-length.dimmed { z-index: 1; color: var(--text-primary); }
+        .ribbon-off {
+            position: absolute;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            padding: 0 3px;
+            font-size: 12px;
+            line-height: 16px;
+            white-space: nowrap;
+            color: var(--text-off);
+            background: var(--card-bg);
+        }
+        .ribbon-off.dimmed, .ribbon-off.over { z-index: 1; }
+        .ribbon-off.over { color: var(--text-secondary); }
+        .ribbon-seg.off.bare::before { display: none; }
+        .ribbon-past { left: 0; background: var(--card-bg); opacity: 0.62; }
+        .ribbon-now {
+            position: absolute;
+            top: -4px;
+            bottom: -4px;
+            width: 3px;
+            margin-left: -1.5px;
+            border-radius: 2px;
+            background: var(--text-primary);
+            box-shadow: 0 0 0 2px var(--card-bg);
+        }
+        .ribbon-hours { position: relative; height: 16px; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--text-secondary); }
+        .ribbon-hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+        .ribbon-hours .at-start { left: 1px; transform: none; }
+        .ribbon-hours .at-end { right: 1px; transform: none; }
+        .ribbon-hours .soon { color: var(--text-primary); }
+
+        .hidden { display: none; }
+
+        @media (prefers-reduced-motion: reduce) {
+            .toast, .now-updated svg { transition: none; }
+            .now-updated:active svg { transform: none; }
+            .now-updated.asking span { opacity: 0.5; }
+        }
+
+        /* Telegram Desktop opens the mini app about 600px tall: the first card and today must fit unscrolled. */
+        @media (max-height: 720px) {
+            body { padding: var(--spacing-md); }
+            .container { gap: var(--spacing-sm); }
+            .card { padding: 14px var(--spacing-lg); }
+            .next, .now-notice { margin-top: 10px; padding-top: 10px; }
+            .now-updated { bottom: calc(14px - var(--pad)); }
+            .day-head { margin-bottom: 10px; }
+            .day-foot, .energy-foot { margin-top: 10px; }
+            .ribbon-bar { height: 20px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card now hidden" id="now">
+            <div id="nowTop">
+                <div class="now-head">
+                    <div class="now-title" id="nowTitle"></div>
+                    <span class="now-tag hidden" id="nowTag"></span>
+                </div>
+                <div class="now-sub hidden" id="nowSub"></div>
+            </div>
+            <div class="next hidden" id="next">
+                <div id="nextStep">
+                    <div class="next-title" id="nextTitle"></div>
+                    <div class="next-sub" id="nextSub"></div>
+                </div>
+            </div>
+            <div class="now-notice hidden" id="nowNotice"></div>
+            <button type="button" class="now-updated hidden" id="nowUpdated">
+                <svg id="nowArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg>
+                <span id="nowUpdatedTime"></span>
+            </button>
+        </div>
+        <div class="card hidden" id="packsCard"><div class="packs" id="packs"></div></div>
+        <div class="card hidden" id="energyCard">
+            <div class="day-head"><span class="day-name" id="energyName"></span><span class="day-note" id="energyTime"></span></div>
+            <div class="energy" id="energy">
+                <div class="sources">
+                    <div id="grid" role="group">
+                        <svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="28"/><circle class="arc night" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)"/><circle class="arc day" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)"/><path class="icon" transform="translate(20 20)" d="M13 3 5 13h6l-1 8 8-10h-6z"/></svg>
+                        <div class="source-value"></div>
+                        <div class="source-sub"></div>
+                    </div>
+                    <div id="sun" role="group">
+                        <svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="28"/><circle class="arc sun" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)"/><path class="icon" transform="translate(20 20)" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                        <div class="source-value"></div>
+                        <div class="source-sub"></div>
+                    </div>
+                    <div id="battery" role="group">
+                        <svg class="ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="28"/><circle class="arc" cx="32" cy="32" r="28" pathLength="100" transform="rotate(-90 32 32)"/><path class="icon" transform="translate(20 20)" d="M5 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 11v2"/></svg>
+                        <div class="source-value"></div>
+                        <div class="source-sub"></div>
+                    </div>
+                </div>
+                <div class="wires">
+                    <svg aria-hidden="true"><path/><path/><path/></svg>
+                    <div class="load" id="load"><span id="loadName"></span><b id="loadValue"></b></div>
+                </div>
+                <div class="energy-foot"><span id="gridToday"></span><span id="sunToday"></span></div>
+            </div>
+        </div>
+
+        <div class="card notice hidden" id="noticeCard"></div>
+        <div class="card notice muted hidden" id="staleCard"></div>
+
+        <div class="card hidden" id="noScheduleCard">
+            <div class="empty-state" id="noSchedule"></div>
+        </div>
+
+        <div id="days"></div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+    (() => {
+        'use strict';
+
+        // Written into the html tag's data-source by app/api.py webapp and edge/worker.js pageOf.
+        const SOURCE = document.documentElement.dataset.source;
+        const HOME = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/live?source=${SOURCE}`;
+        // Must match PAGES_HOST in edge/worker.js: the reserve answers only that Origin.
+        const RESERVE = location.hostname === 'schedule.comeodore.services'
+            ? `dtek-edge.maksymchuk-vladimir.workers.dev/page/${SOURCE}` : null;
+        const PATIENCE = 8000;
+        // Both servers answer 'ping' with 'pong'; a network gone dead never says so.
+        const PULSE = 15000;
+        const SILENCE = 35000;
+        // For a reserve without a socket: the account's Durable Objects may be refused.
+        const RESERVE_REFRESH = 60000;
+        const LOADING_AFTER = 400;
+
+        const $ = id => document.getElementById(id);
+
+        const i18n = {
+            en: {
+                locale: 'en-GB',
+                unit: { day: 'd', hour: 'h', minute: 'm', point: '.' },
+                loading: 'Loading...',
+                error: 'Error',
+                outage: { emergency: 'Emergency outage', planned: 'Planned outage', other: 'Outage' },
+                powerOn: 'Power on',
+                powerIsOn: 'Power is on',
+                powerIsOff: 'No power',
+                since: 'since',
+                until: 'until',
+                verdict: {
+                    early: 'back early', not_yet: 'not off yet', late: 'running late',
+                    unscheduled: 'unscheduled', differs: 'not as scheduled'
+                },
+                refresh: 'Refresh. DTEK data last updated',
+                line: 'Line',
+                noSchedule: 'Schedule not published',
+                suspended: '⚠️ Hourly schedules don\'t apply right now, the restoration time may change.',
+                multiLine: 'The house is fed by two lines; DTEK doesn\'t know which one feeds a given flat.',
+                availability: {
+                    no_group: 'DTEK has no schedule group for this address.',
+                    voluntary: 'Ask the building management for the outage schedule.',
+                    cek: 'Power at this address is managed by another operator.'
+                },
+                stale: 'Data may be outdated, last successful update',
+                loadError: '⚠️ Load error',
+                watt: 'W',
+                volt: 'V',
+                energy: { title: 'Energy', grid: 'Grid', sun: 'Sun', battery: 'Battery', home: 'Home', on: 'On', off: 'Off',
+                    night: 'Night', day: 'day', of: 'of', kwh: 'kWh' },
+                pack: { home: 'Home', elevator: 'Elevator', water: 'Water' },
+                off: { next: 'Off', until: 'Outage until', none: 'No outages today', noMore: 'No more outages today' },
+                back: { next: 'Back', until: 'No power until', due: 'Was due back at', unknown: 'No restoration time yet' },
+                bySchedule: 'by schedule',
+                onBySchedule: 'power is on by schedule',
+                inTime: time => `in ${time}`,
+                left: time => `${time} left`,
+                late: time => `${time} late`,
+                tomorrowWord: 'tomorrow',
+                at: 'at',
+                from: 'from',
+                midnight: 'midnight',
+                noTomorrow: 'tomorrow not published',
+                notice: { emergency: 'DTEK: emergency repairs', planned: 'DTEK: planned works', other: 'DTEK: outage' },
+                powerLeft: ['', ' of power left today'],
+                powerDay: ['', ' of power'],
+                noPowerLeft: 'No power left today',
+                notPublished: 'Not published yet',
+                today: 'Today',
+                tomorrow: 'Tomorrow'
+            },
+            uk: {
+                locale: 'uk-UA',
+                unit: { day: 'д', hour: 'г', minute: 'хв', point: ',' },
+                loading: 'Завантаження...',
+                error: 'Помилка',
+                outage: { emergency: 'Аварійне відключення', planned: 'Планове відключення', other: 'Відключення' },
+                powerOn: 'Світло є',
+                powerIsOn: 'Світло є',
+                powerIsOff: 'Світла немає',
+                since: 'з',
+                until: 'до',
+                verdict: {
+                    early: 'увімкнули раніше', not_yet: 'ще не вимкнули', late: 'затримується',
+                    unscheduled: 'поза графіком', differs: 'не за графіком'
+                },
+                refresh: 'Оновити. Дані ДТЕК від',
+                line: 'Лінія',
+                noSchedule: 'Графік не опубліковано',
+                suspended: '⚠️ Графіки погодинних відключень зараз не діють, час відновлення може змінюватися.',
+                multiLine: 'Будинок живлять дві лінії, ДТЕК не знає, яка саме живить конкретну квартиру.',
+                availability: {
+                    no_group: 'Для цієї адреси у ДТЕК немає черги відключень.',
+                    voluntary: 'Графік відключень уточнюйте в ОСББ/ЖЕК/керуючій компанії.',
+                    cek: 'Електропостачання за цією адресою забезпечує інша компанія.'
+                },
+                stale: 'Дані можуть бути застарілими, останнє оновлення',
+                loadError: '⚠️ Помилка',
+                watt: 'Вт',
+                volt: 'В',
+                energy: { title: 'Енергія', grid: 'Мережа', sun: 'Сонце', battery: 'Батарея', home: 'Дім', on: 'Є', off: 'Немає',
+                    night: 'Ніч', day: 'день', of: 'з', kwh: 'кВт·год' },
+                pack: { home: 'Дім', elevator: 'Ліфт', water: 'Вода' },
+                off: { next: 'Вимкнуть', until: 'Відключення до', none: 'Сьогодні без відключень', noMore: 'Сьогодні більше без відключень' },
+                back: { next: 'Увімкнуть', until: 'Світла не буде до', due: 'Мали ввімкнути о', unknown: 'Час увімкнення невідомий' },
+                bySchedule: 'за графіком',
+                onBySchedule: 'за графіком світло має бути',
+                inTime: time => `через ${time}`,
+                left: time => `лишилось ${time}`,
+                late: time => `запізнення ${time}`,
+                tomorrowWord: 'завтра',
+                at: 'о',
+                from: 'з',
+                midnight: 'півночі',
+                noTomorrow: 'графіка на завтра ще немає',
+                notice: { emergency: 'ДТЕК: аварійні роботи', planned: 'ДТЕК: планові роботи', other: 'ДТЕК: відключення' },
+                powerLeft: ['Ще ', ' зі світлом'],
+                powerDay: ['', ' зі світлом'],
+                noPowerLeft: 'Сьогодні світла більше не буде',
+                notPublished: 'Ще не опубліковано',
+                today: 'Сьогодні',
+                tomorrow: 'Завтра'
+            }
+        };
+
+        const state = {
+            tg: window.Telegram?.WebApp,
+            lang: 'en',
+            now: null,
+            wires: null,
+            packs: null,
+            days: [],
+            quiet: false,
+            changed: [],
+            nothingNew: false,
+            away: false             // set only by a visibilitychange seen: some WebViews say hidden all the time
+        };
+
+        const t = key => i18n[state.lang][key];
+
+        let toastTimer;
+        const showToast = text => {
+            clearTimeout(toastTimer);
+            $('toast').textContent = text;
+            $('toast').classList.add('show');
+            toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2500);
+        };
+
+        const haptic = (type, kind = 'notificationOccurred') => {
+            try { state.tg?.HapticFeedback?.[kind](type); } catch {}
+        };
+
+        const el = (tag, cls, text) => {
+            const node = document.createElement(tag);
+            if (cls) node.className = cls;
+            if (text !== undefined) node.textContent = text;
+            return node;
+        };
+
+        const put = (node, text) => {
+            if (node.textContent === text) return;
+            node.textContent = text;
+            state.changed.push(node);
+        };
+
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        const EASE = token('--ease');
+        const [FAST, BASE, SLOW] = ['--t-fast', '--t-base', '--t-slow'].map(name => parseFloat(token(name)));
+        const OPENING = 400;
+        const APPEAR = [{ opacity: 0 }, { opacity: 1 }];
+        const FRESHEN = [{ opacity: 0.35 }, { opacity: 1 }];
+        const TURN = [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }];
+
+        const running = new Set();
+        const play = (node, frames, ms, { part = '', done = () => {}, ...timing } = {}) => {
+            if (state.quiet || state.away || reduced.matches) return done();
+            const anim = node.animate(frames, { duration: ms, easing: EASE, fill: 'both', ...timing });
+            const motion = {
+                node,
+                part,
+                fades: 'opacity' in frames[0],
+                end() {
+                    if (!running.delete(motion)) return;
+                    anim.cancel();
+                    done();
+                }
+            };
+            running.add(motion);
+            anim.onfinish = motion.end;
+        };
+        const stop = (node, part = '') => running.forEach(motion => motion.node === node && motion.part === part && motion.end());
+
+        const ghost = node => {
+            const copy = node.cloneNode(true);
+            const at = node.getBoundingClientRect(), box = node.parentNode.getBoundingClientRect();
+            [copy, ...copy.querySelectorAll('[id]')].forEach(part => part.removeAttribute('id'));
+            copy.setAttribute('aria-hidden', 'true');
+            Object.assign(copy.style, {
+                position: 'absolute',
+                margin: 0,
+                left: `${at.left - box.left - node.parentNode.clientLeft}px`,
+                top: `${at.top - box.top - node.parentNode.clientTop}px`,
+                width: `${at.width}px`,
+                color: getComputedStyle(node).color,
+                opacity: getComputedStyle(node).opacity,
+                pointerEvents: 'none'
+            });
+            return copy;
+        };
+
+        const fadeOut = (old, parent, ms, timing) => {
+            parent.append(old);
+            play(old, [{ opacity: old.style.opacity }, { opacity: 0 }], ms, { ...timing, done: () => old.remove() });
+        };
+
+        const crossFade = (node, old) => {
+            stop(node);
+            fadeOut(old, node.parentNode, BASE);
+            play(node, APPEAR, BASE);
+        };
+
+        const TEXT_OUT = 100, TEXT_IN = 75;
+        const swapText = (node, old, rise = 4) => {
+            const ms = TEXT_OUT * old.style.opacity;
+            stop(node);
+            fadeOut(old, node.parentNode, ms, { easing: 'linear' });
+            play(node, [{ opacity: 0, transform: `translateY(${rise}px)` }, { opacity: 1, transform: 'none' }], BASE,
+                { delay: Math.max(0, ms - TEXT_OUT + TEXT_IN) });
+        };
+
+        const SLIDING = ['height', 'marginTop', 'marginBottom', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'opacity'];
+        const measure = node => {
+            const style = getComputedStyle(node);
+            return Object.fromEntries(SLIDING.map(property => [property, style[property]]));
+        };
+        const CLOSED = Object.fromEntries(SLIDING.map(property => [property, property === 'opacity' ? 0 : '0px']));
+        const slide = (node, open, closed = CLOSED) => {
+            const hidden = node.classList.contains('hidden');
+            if (open === !(hidden || node.classList.contains('closing'))) return;
+            const from = hidden ? closed : measure(node);
+            stop(node);
+            node.classList.remove('hidden');
+            const to = open ? measure(node) : closed;
+            node.classList.toggle('closing', !open);
+            node.style.overflow = 'hidden';
+            play(node, [from, to], BASE, {
+                done() {
+                    node.style.overflow = '';
+                    node.classList.remove('closing');
+                    if (!open) node.classList.add('hidden');
+                }
+            });
+        };
+
+        const slideCard = (card, open) =>
+            slide(card, open, { ...CLOSED, marginBottom: `-${getComputedStyle(card.parentNode).rowGap}` });
+
+        const heightOf = node => node.getBoundingClientRect().height;
+        const settle = (node, was) => {
+            stop(node, 'height');
+            const is = heightOf(node), card = node.closest('.card');
+            if (!was || !is || Math.abs(is - was) < 0.5) return;
+            card.style.overflow = 'hidden';
+            play(node, [{ height: `${was}px` }, { height: `${is}px` }], BASE, {
+                part: 'height',
+                done() { card.style.overflow = ''; }
+            });
+        };
+
+        const IDLE_W = 50;
+
+        const DAY = 1440;
+
+        // Europe/Kiev on purpose: Chromium before 106 throws on "Europe/Kyiv".
+        const kyivNow = () => {
+            const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Europe/Kiev', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit'
+            }).formatToParts(new Date()).map(p => [p.type, p.value]));
+            return { minute: +parts.hour * 60 + +parts.minute, date: `${parts.year}-${parts.month}-${parts.day}` };
+        };
+
+        const clock = minute => {
+            const m = ((minute % DAY) + DAY) % DAY;
+            return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        };
+
+        const spell = minutes => {
+            const { day, hour, minute } = t('unit');
+            if (minutes < 1) return `<1${minute}`;
+            if (minutes >= DAY) return `${Math.floor(minutes / DAY)}${day} ${Math.floor(minutes % DAY / 60)}${hour}`;
+            const hours = Math.floor(minutes / 60), rest = minutes % 60;
+            return [hours && `${hours}${hour}`, rest && `${rest}${minute}`].filter(Boolean).join(' ');
+        };
+
+        const halves = slots => slots.flatMap(s => [s === 'power_on' || s === 'power_off_second_30',
+            s === 'power_on' || s === 'power_off_first_30']);
+
+        const published = day => day && day.lines.some(line => line.slots.some(s => s !== 'power_on'));
+
+        const daysFrom = (today, date) => Math.round((Date.parse(date) - Date.parse(today)) / 864e5);
+
+        // The phone's clock may lag the server's across midnight.
+        const nowFor = days => {
+            const now = kyivNow(), begun = days.find(day => day.is_today && day.date > now.date);
+            return begun ? { minute: now.minute >= DAY - 60 ? 0 : now.minute, date: begun.date } : now;
+        };
+
+        const daysNow = (days, today) => days.map(day => {
+            const ahead = daysFrom(today, day.date);
+            return { ...day, ahead, is_today: ahead === 0 };
+        }).filter(({ ahead }) => ahead === 0 || ahead === 1);
+
+        const dtekMinute = (text, today) => {
+            const m = /^(\d\d):(\d\d) (\d\d)\.(\d\d)\.(\d{4})$/.exec((text || '').trim());
+            if (!m) return null;
+            return daysFrom(today, `${m[5]}-${m[4]}-${m[3]}`) * DAY + +m[1] * 60 + +m[2];
+        };
+
+        const moment = (minute, today) => {
+            const day = Math.floor(minute / DAY);
+            if (day === 0 || minute === DAY) return clock(minute);
+            if (day === 1) return `${t('tomorrowWord')} ${clock(minute)}`;
+            const [, month, date] = new Date(Date.parse(today) + day * 864e5).toISOString().slice(0, 10).split('-');
+            return `${date}.${month} ${clock(minute)}`;
+        };
+
+        const atMoment = (word, minute, today) => {
+            const day = Math.floor(minute / DAY);
+            const at = day === 0 || minute === DAY ? t('at') : day === 1 ? `${t('tomorrowWord')} ${t('at')}` : '';
+            // Ukrainian says "об 11:00".
+            const spoken = state.lang === 'uk' && Math.floor(minute % DAY / 60) === 11 ? at.replace(/о$/, 'об') : at;
+            return [word, spoken, spoken ? clock(minute) : moment(minute, today)].filter(Boolean).join(' ');
+        };
+
+        const nextStep = (on, data, notice, now) => {
+            const today = data.days.find(d => d.is_today);
+            const tomorrow = data.days.find(d => !d.is_today);
+            const by = (title, ...small) => ({ title, sub: small.filter(Boolean).join(' · ') });
+            const inTime = minute => t('inTime')(spell(minute - now.minute));
+            const leftTime = minute => t('left')(spell(minute - now.minute));
+            const byNotice = () => ({
+                ...(on ? by(`${t('off').until} ${moment(notice.end, now.date)}`, t('notice')[notice.kind], leftTime(notice.end))
+                    : by(atMoment(t('back').next, notice.end, now.date), t('notice')[notice.kind], inTime(notice.end))),
+                usesNotice: true
+            });
+            const noticeEnds = notice && notice.now && notice.end !== null;
+
+            if (!today || today.lines.length !== 1 || data.schedules_suspended) return noticeEnds ? byNotice() : null;
+
+            const known = halves(today.lines[0].slots);
+            const more = published(tomorrow) && tomorrow.lines.length === 1;
+            if (more) known.push(...halves(tomorrow.lines[0].slots));
+            const at = Math.floor(now.minute / 30);
+            const scheduled = known[at];
+            const found = known.findIndex((power, i) => i > at && power !== scheduled);
+            const flip = found < 0 ? null : found * 30;
+
+            if (scheduled && on) {
+                if (flip !== null) return by(atMoment(t('off').next, flip, now.date), t('bySchedule'), inTime(flip));
+                return by(t('off')[known.includes(false) ? 'noMore' : 'none'], t('bySchedule'));
+            }
+            if (!scheduled) {
+                if (flip === null) {
+                    return by(`${t(on ? 'off' : 'back').until} ${t('midnight')}`, t('bySchedule'), more ? '' : t('noTomorrow'));
+                }
+                return on ? by(`${t('off').until} ${moment(flip, now.date)}`, t('bySchedule'), leftTime(flip))
+                    : by(atMoment(t('back').next, flip, now.date), t('bySchedule'), inTime(flip));
+            }
+            if (noticeEnds) return byNotice();
+            let ended = at;
+            while (ended > 0 && known[ended - 1]) ended--;
+            if (data.power && data.power.verdict === 'late' && ended > 0) {
+                return by(`${t('back').due} ${clock(ended * 30)}`, t('bySchedule'), t('late')(spell(now.minute - ended * 30)));
+            }
+            return by(t('back').unknown, t('onBySchedule'));
+        };
+
+        const readNotice = (outage, now) => {
+            if (!outage) return null;
+            const start = dtekMinute(outage.start, now.date), end = dtekMinute(outage.end, now.date);
+            if (end !== null && end <= now.minute) return null;
+            return { kind: outage.kind, start, end, now: start === null || start <= now.minute };
+        };
+
+        const noticeText = (notice, now) => {
+            const name = t('notice')[notice.kind], end = notice.end === null ? '' : moment(notice.end, now.date);
+            if (notice.now) return end ? `${name} ${t('until')} ${end}` : name;
+            const start = moment(notice.start, now.date);
+            if (!end) return `${name} ${t('from')} ${start}`;
+            const sameDay = Math.floor(notice.start / DAY) === Math.floor(notice.end / DAY);
+            return `${name} ${start}${sameDay ? '–' : ' – '}${sameDay ? clock(notice.end) : end}`;
+        };
+
+        const showText = (id, text) => {
+            $(id).classList.toggle('hidden', !text);
+            put($(id), text || '');
+        };
+
+        const renderNow = (data, now) => {
+            const power = data.power;
+            const on = power ? power.state === 'on' : !data.outage;
+            $('now').className = `card now ${on ? 'on' : 'off'}`;
+            put($('nowTitle'), power ? t(on ? 'powerIsOn' : 'powerIsOff') : data.outage ? t('outage')[data.outage.kind] : t('powerOn'));
+            showText('nowTag', power && t('verdict')[power.verdict]);
+
+            const since = power && power.since && `${t('since')} ${power.since}`;
+            const lasted = since && power.since_at && spell(Math.max(0, Math.floor((Date.now() - Date.parse(power.since_at)) / 6e4)));
+            const sub = [since, lasted].filter(Boolean).join(' · ');
+            showText('nowSub', sub && sub.charAt(0).toUpperCase() + sub.slice(1));
+
+            const notice = readNotice(data.outage, now);
+            const step = nextStep(on, data, notice, now);
+            if (step) {
+                put($('nextTitle'), step.title);
+                put($('nextSub'), step.sub);
+            }
+            slide($('next'), Boolean(step));
+            const line = notice && !(step && step.usesNotice) && noticeText(notice, now);
+            if (line) put($('nowNotice'), line);
+            slide($('nowNotice'), Boolean(line));
+
+            const updated = /\d\d:\d\d/.exec(data.outage_updated)?.[0];
+            showText('nowUpdatedTime', updated);
+            $('nowUpdated').classList.toggle('hidden', !updated);
+            $('nowUpdated').setAttribute('aria-label', `${t('refresh')} ${data.outage_updated}`);
+            if (updated && state.now?.updated && updated !== state.now.updated && !$('nowUpdated').classList.contains('asking')) {
+                play($('nowArrow'), TURN, SLOW);
+            }
+            state.now = { on, sensed: Boolean(power), step: step && step.title, updated };
+        };
+
+        const watts = w => `${Math.round(Math.abs(w))}\u00a0${t('watt')}`;
+        const kwh = v => (v >= 9.95 ? String(Math.round(v)) : v.toFixed(1)).replace('.', t('unit').point);
+
+        const putParts = (node, parts) => {
+            const key = JSON.stringify(parts);
+            if (node.dataset.key === key) return;
+            node.dataset.key = key;
+            node.replaceChildren(...parts.map(([text, cls]) => el('span', cls, text)));
+            state.changed.push(node);
+        };
+
+        const GAP = 4;
+        const drawArcs = (ring, shares) => {
+            const gap = shares.filter(share => share > 0).length > 1 ? GAP : 0;
+            let at = 0;
+            ring.querySelectorAll('.arc').forEach((arc, i) => {
+                const share = Math.min(1, shares[i] || 0) * 100;
+                arc.classList.toggle('hidden', !(share > 0));
+                arc.setAttribute('stroke-dasharray', `${Math.max(0.1, share - gap)} 100`);
+                arc.setAttribute('stroke-dashoffset', -(at + gap / 2));
+                at += share;
+            });
+        };
+
+        const drawSource = (id, name, { shares, icon, value, valueColour = icon, sub = '', subColour = 'idle' }) => {
+            const [ring, number, small] = $(id).children;
+            $(id).setAttribute('aria-label', name);
+            drawArcs(ring, shares);
+            ring.setAttribute('class', `ring ${icon}`);
+            put(number, value);
+            number.className = `source-value ${valueColour}`;
+            put(small, sub);
+            small.className = `source-sub ${subColour}`;
+        };
+
+        const WIRES = 58, HOME_HALF = 16, HOME_AT = WIRES - HOME_HALF, BEND = 14, TIP = 5, STROKE = 3;
+        const drawWires = ({ grid, sun, battery, volts }) => {
+            const box = $('load').parentNode, wide = box.clientWidth, middle = wide / 2, [left, right] = [wide / 6, wide * 5 / 6];
+            if (!wide) return;
+            const reach = (half, arrow) => arrow ? half + STROKE / 2 : 0, half = $('load').offsetWidth / 2;
+            const above = HOME_AT - reach(HOME_HALF, sun), fromGrid = middle - reach(half, grid);
+            const toHome = middle + reach(half, battery.flow < 0), top = small => small ? 5 : -12;
+            const side = (x, from, turn, to) => `M${x} ${from}V${HOME_AT - BEND}Q${x} ${HOME_AT} ${x + turn} ${HOME_AT}H${to}`;
+            const across = (x, way) => `M${x - TIP * way} ${HOME_AT - TIP}L${x} ${HOME_AT}L${x - TIP * way} ${HOME_AT + TIP}`;
+            const along = (x, y, way) => `M${x - TIP} ${y - TIP * way}L${x} ${y}L${x + TIP} ${y - TIP * way}`;
+            const paths = [
+                [side(left, top(volts), BEND, fromGrid) + (grid ? across(fromGrid, 1) : ''), grid],
+                [`M${middle} ${top(false)}V${above}` + (sun ? along(middle, above, 1) : ''), sun],
+                [side(right, top(true), -BEND, toHome)
+                    + (battery.flow < 0 ? across(toHome, -1) : battery.flow > 0 ? along(right, top(true), -1) : ''),
+                    battery.flow && battery.colour]
+            ];
+            box.querySelectorAll('path').forEach((path, i) => {
+                path.setAttribute('d', paths[i][0]);
+                path.setAttribute('class', paths[i][1] || 'idle');
+            });
+        };
+
+        const renderEnergy = inv => {
+            slideCard($('energyCard'), Boolean(inv));
+            if (!inv) return;
+            const words = t('energy'), known = v => v !== null && v !== undefined;
+            put($('energyName'), words.title);
+            put($('energyTime'), inv.time);
+            $('energyTime').classList.toggle('warn', inv.stale);
+            $('energy').classList.toggle('stale', inv.stale);
+
+            const night = inv.grid_night_kwh, day = inv.grid_day_kwh, split = known(night) && known(day);
+            const drawn = inv.grid_present && inv.grid_w >= IDLE_W, volts = inv.grid_present && known(inv.grid_v);
+            drawSource('grid', words.grid, {
+                shares: split && night + day > 0 ? [night / (night + day), day / (night + day)] : [],
+                icon: inv.grid_present ? 'on' : 'off',
+                value: !inv.grid_present ? words.off : drawn ? watts(inv.grid_w) : words.on,
+                sub: volts ? `${Math.round(inv.grid_v)}\u00a0${t('volt')}` : ''
+            });
+
+            const shining = inv.pv_w >= IDLE_W;
+            drawSource('sun', words.sun, {
+                shares: inv.pv_forecast_kwh > 0 ? [inv.pv_today_kwh / inv.pv_forecast_kwh] : [],
+                icon: shining ? 'sun' : 'idle',
+                value: known(inv.pv_w) ? watts(inv.pv_w) : '–'
+            });
+
+            const flow = Math.abs(inv.battery_w) >= IDLE_W ? inv.battery_w : 0, low = known(inv.soc) && inv.soc <= 20;
+            const colour = low ? 'warn' : flow > 0 ? 'on' : flow < 0 ? 'off' : 'idle';
+            // En dash: the typeface has no minus sign.
+            const sign = Math.round(inv.battery_w) > 0 ? '+' : Math.round(inv.battery_w) < 0 ? '–' : '';
+            drawSource('battery', words.battery, {
+                shares: [inv.soc / 100],
+                icon: colour,
+                value: known(inv.soc) ? `${Math.round(inv.soc)}%` : '–',
+                valueColour: low ? 'warn' : '',
+                sub: known(inv.battery_w) ? sign + watts(inv.battery_w) : '',
+                subColour: colour
+            });
+
+            put($('loadName'), words.home);
+            put($('loadValue'), known(inv.load_w) ? watts(inv.load_w) : '–');
+            state.wires = { grid: drawn && 'on', sun: shining && 'sun', battery: { flow, colour }, volts };
+            drawWires(state.wires);
+            const sun = known(inv.pv_today_kwh), unit = [` ${words.kwh}`];
+            const grid = split ? [[`${words.night} `], [kwh(night), 'night'], [` · ${words.day} `], [kwh(day), 'on']]
+                : known(inv.grid_today_kwh) ? [[`${words.grid} `], [kwh(inv.grid_today_kwh), 'on']] : [];
+            putParts($('gridToday'), grid.length && !sun ? [...grid, unit] : grid);
+            putParts($('sunToday'), !sun ? [] : [[`${words.sun} `], [kwh(inv.pv_today_kwh), 'sun'],
+                ...(known(inv.pv_forecast_kwh) ? [[` ${words.of} ${kwh(inv.pv_forecast_kwh)}`]] : []), unit]);
+        };
+
+        const drawPack = () => {
+            const pack = el('div', 'pack'), name = el('div', 'pack-name');
+            name.append(el('span'), el('i', 'pack-dot hidden'), el('span', 'hidden'));
+            pack.append(name, el('div', 'pack-soc'), el('div', 'pack-flow'));
+            return pack;
+        };
+
+        const VOLTS_OUT = 80, VOLTS_IN = 180;
+
+        const renderPack = (pack, row) => {
+            const [name, soc, flow] = pack.children, [label, dot, volts] = name.children;
+            put(label, t('pack')[row.name] ?? row.name);      // DEYE_BATTERIES may name others
+            if (pack.classList.contains('stale') !== row.stale) {
+                const was = getComputedStyle(pack).opacity;
+                stop(pack);
+                pack.classList.toggle('stale', row.stale);
+                play(pack, [{ opacity: was }, { opacity: getComputedStyle(pack).opacity }], BASE);
+            }
+
+            const seen = row.grid_v != null, was = !volts.classList.contains('hidden');
+            const left = label.getBoundingClientRect().left;
+            const old = was && !seen ? [ghost(dot), ghost(volts)] : [];
+            if (seen) put(volts, `${Math.round(row.grid_v)}\u00a0${t('volt')}`);
+            if (seen !== was) {
+                [label, dot, volts].forEach(part => stop(part));
+                [dot, volts].forEach(part => part.classList.toggle('hidden', !seen));
+                const shift = left - label.getBoundingClientRect().left;
+                play(label, [{ transform: `translateX(${shift}px)` }, { transform: 'none' }], BASE, { delay: seen ? 0 : VOLTS_OUT });
+                if (seen) [dot, volts].forEach(part => play(part, APPEAR, FAST, { delay: VOLTS_IN }));
+                old.forEach(part => fadeOut(part, name, VOLTS_OUT, { easing: 'linear' }));
+            }
+
+            put(soc, row.soc == null ? '–' : `${Math.round(row.soc)}%`);
+            soc.classList.toggle('low', row.soc != null && row.soc <= 20);
+            // En dash: the typeface has no minus sign.
+            const exact = Math.round(row.battery_w || 0), w = Math.abs(exact) < IDLE_W ? 0 : exact;
+            put(flow, `${exact > 0 ? '+' : exact < 0 ? '–' : ''}${Math.abs(exact)}\u00a0${t('watt')}`);
+            const cls = w > 0 ? 'pack-flow in' : w < 0 ? 'pack-flow out' : 'pack-flow';
+            if (flow.className !== cls) {
+                flow.className = cls;
+                stop(flow);
+                play(flow, FRESHEN, BASE);
+            }
+        };
+
+        const renderPacks = rows => {
+            slideCard($('packsCard'), rows.length > 0);
+            if (!rows.length) return;
+            const names = rows.map(row => row.name).join();
+            const quiet = state.quiet;
+            if (names !== state.packs) {
+                state.packs = names;
+                state.quiet = true;
+                $('packs').replaceChildren(...rows.map(drawPack));
+            }
+            rows.forEach((row, i) => renderPack($('packs').children[i], row));
+            state.quiet = quiet;
+        };
+
+        const hours = halfHours => `${String(halfHours / 2).replace('.', t('unit').point)}${t('unit').hour}`;
+
+        const span = (from, to) => [from, to].map(half => half % 2 ? `${Math.floor(half / 2)}:30` : String(half / 2)).join('–');
+
+        const percent = half => `${half / 24 * 100}%`;
+
+        const drawRow = (all, first) => {
+            const slice = all.slice(first, first + 24), capsules = [], outages = [];
+            const node = el('div', 'ribbon'), bar = el('div', 'ribbon-bar'), hoursRow = el('div', 'ribbon-hours');
+            const starts = slice.map((_, i) => i).filter(i => i === 0 || slice[i] !== slice[i - 1]);
+            starts.forEach((from, k) => {
+                const to = starts[k + 1] ?? 24, own = to - from;
+                const seg = el('div', `ribbon-seg ${slice[from] ? 'on' : 'off'}`);
+                seg.style.left = percent(from);
+                seg.style.width = percent(own);
+                bar.append(seg);
+
+                let a = first + from, b = first + to;
+                while (a > 0 && all[a - 1] === slice[from]) a--;
+                while (b < all.length && all[b] === slice[from]) b++;
+                const length = el('span', slice[from] ? 'ribbon-length' : 'ribbon-off', hours(b - a));
+                seg.append(length);
+                if (!slice[from]) {
+                    outages.push({ a, b, from, own, seg, length });
+                    return;
+                }
+                // Keeps its hours without room unless the other piece shows them: else a short stretch cut by noon shows none.
+                const other = b - a - own, main = own > other || (own === other && !first);
+                const label = el('span', '', span(a, b)), centre = from + own / 2;
+                const half = label.textContent.length * 7 / 11 / 2;     // ~7 px a character, half-hours 11-13 px
+                if (centre < half) label.classList.add('at-start');
+                else if (centre > 24 - half) label.classList.add('at-end');
+                else label.style.left = percent(centre);
+                hoursRow.append(label);
+                const lo = Math.min(Math.max(centre - half, 0), 24 - 2 * half);
+                capsules.push({ a, b, from, own, main, seg, length, label, lo, hi: lo + 2 * half });
+            });
+            capsules.forEach(c => { c.clash = capsules.some(d => d !== c && d.lo < c.hi && c.lo < d.hi); });
+            const past = el('div', 'ribbon-past'), mark = el('div', 'ribbon-now');
+            bar.append(past, mark);
+            node.append(bar, hoursRow);
+            return { first, node, bar, hoursRow, past, mark, capsules, outages, at: null, placed: false,
+                key: JSON.stringify([slice, [...capsules, ...outages].map(c => [c.a, c.b])]) };
+        };
+
+        const JUMP = 1 / 6;
+
+        const halfHourOf = row => (row.bar.clientWidth || 312) / 24;
+        const wideOf = length => length.textContent.length * 6.6 + 6;
+        const fits = (row, { own, length }) => wideOf(length) <= own * halfHourOf(row) + 1;
+        const roomy = (row, piece) => !piece.clash && fits(row, piece);
+        const pieces = row => [...row.capsules, ...row.outages];
+        const roomyTwin = (row, { a, b }) => pieces(row.other).some(piece => piece.a === a && piece.b === b && roomy(row.other, piece));
+
+        // left in %, the rest in px: the row may be resized before the next minute.
+        const placeLength = (row, piece, now, wanted) => {
+            const { a, b, from, own, seg, length } = piece;
+            const over = now !== null && b * 30 <= now, going = now !== null && a * 30 <= now && !over;
+            const halfHour = halfHourOf(row), line = own * halfHour;
+            const wide = wideOf(length), half = wide / 2, apart = half + 3;
+            const mark = going ? (now / 30 - row.first - from) * halfHour : -Infinity;
+            let at = line / 2, shown = wanted && fits(row, piece);
+            if (Math.abs(mark - at) < apart) {
+                at = mark <= at ? mark + apart : mark - apart;
+                shown = shown && at - half >= 1 && at + half <= line - 1;
+            }
+            length.classList.toggle('hidden', !shown);
+            length.classList.toggle('over', over);
+            length.classList.toggle('dimmed', going && at < mark);
+            length.style.left = `${at / line * 100}%`;
+            seg.classList.toggle('bare', shown && !going && (line - wide) / 2 < 4);
+        };
+
+        const placeRow = (row, all, now) => {
+            const toggle = (node, shown) => node.classList.toggle('hidden', !shown);
+            const next = now === null ? -1 : all.findIndex((power, i) => power && (i + 1) * 30 > now);
+            const here = now === null ? null : now / 30 - row.first, [only, more] = pieces(row);
+            const kept = pieces(row.other).length === 1 && (now === null ? !row.first : here >= 0 && here < 24);
+            const gone = !more && roomyTwin(row, only) && !kept;
+            const drawn = row.placed && !row.node.classList.contains('hidden');
+            toggle(row.node, !gone);
+            row.capsules.forEach(capsule => {
+                const { a, b, label } = capsule, shown = roomy(row, capsule) || capsule.main && !roomyTwin(row, capsule);
+                toggle(label, shown);
+                placeLength(row, capsule, now, shown);
+                label.classList.toggle('soon', a <= next && next < b);
+            });
+            row.outages.forEach(outage => placeLength(row, outage, now, true));
+            const anyHours = row.capsules.some(c => !c.label.classList.contains('hidden'));
+            if (drawn && !gone) slide(row.hoursRow, anyHours);
+            else toggle(row.hoursRow, anyHours);
+            row.placed = true;
+
+            toggle(row.past, here > 0);
+            row.past.style.width = percent(Math.min(here, 24));
+            const at = here !== null && here >= 0 && here < 24 ? here : null;
+            toggle(row.mark, at !== null);
+            if (at !== null) row.mark.style.left = percent(at);
+            const step = at !== null && row.at !== null ? at - row.at : 0;
+            if (step && Math.abs(step) <= JUMP) {
+                stop(row.mark);
+                play(row.mark, [{ transform: `translateX(${-step / 24 * row.bar.clientWidth}px)` }, { transform: 'none' }], BASE);
+            }
+            row.at = at;
+        };
+
+        const drawDay = (day, lines, suspended) => {
+            const node = el('div', 'day'), head = el('div', 'day-head'), rows = [];
+            const date = new Date(`${day.date}T12:00:00Z`).toLocaleDateString(t('locale'),
+                { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+            head.append(el('span', 'day-name', t(day.is_today ? 'today' : 'tomorrow')), el('span', 'day-note', date));
+            node.append(head);
+            if (!lines.length) node.append(el('div', 'day-note', t('notPublished')));
+            lines.forEach((all, i) => {
+                if (lines.length > 1) node.append(el('div', 'day-line', `${t('line')} ${i + 1} · ${day.lines[i].name}`));
+                const [am, pm] = [0, 24].map(first => ({ ...drawRow(all, first), line: i }));
+                am.other = pm;
+                pm.other = am;
+                rows.push(am, pm);
+                node.append(am.node, pm.node);
+            });
+            const foot = lines.length === 1 && !suspended ? el('div', 'day-foot day-note') : null;
+            if (foot) node.append(foot);
+            return { node, rows, foot };
+        };
+
+        const updateRow = (row, all) => {
+            const fresh = drawRow(all, row.first);
+            if (fresh.key === row.key) return;
+            const old = ghost(row.node), before = row.capsules, was = heightOf(row.node);
+            const ring = `0 0 0 2px ${getComputedStyle(row.node).color}`;
+            return {
+                swap() {
+                    stop(row.node);
+                    stop(row.node, 'height');
+                    row.node.replaceWith(fresh.node);
+                    Object.assign(row, fresh);
+                },
+                fade(alone) {
+                    if (alone) {
+                        crossFade(row.node, old);
+                        settle(row.node, was);
+                    }
+                    row.capsules.filter(c => !before.some(was => was.a === c.a && was.b === c.b)).forEach(c =>
+                        play(c.seg, [{ boxShadow: ring }, { boxShadow: '0 0 0 2px transparent' }], 1600,
+                            { pseudoElement: '::before', delay: BASE, easing: 'ease-out', fill: 'none' }));
+                }
+            };
+        };
+
+        const renderDay = (view, day, now, suspended) => {
+            const minute = day.is_today ? now.minute : null;
+            const lines = day.is_today || published(day) ? day.lines.map(line => halves(line.slots)) : [];
+            const key = JSON.stringify([state.lang, day.date, day.is_today, suspended, lines.length && day.lines.map(line => line.name)]);
+            let was = 0, old, seen, changes = [];
+            // A row that comes or goes moves all under it, and a row not redrawn can show or hide hours that follow
+            // the other row: either way the day fades as a whole.
+            const look = () => view.rows.map((row, i) => [row.node.classList.contains('hidden'),
+                ...(changes[i] ? [] : row.capsules.map(c => c.label.classList.contains('hidden')))]).join();
+            if (view.key !== key) {
+                old = view.node && ghost(view.node);
+                if (old) {
+                    was = heightOf(view.node);
+                    stop(view.node);
+                    stop(view.node, 'height');
+                }
+                const fresh = drawDay(day, lines, suspended);
+                view.card.replaceChildren(fresh.node);
+                Object.assign(view, fresh, { key });
+                if (old) crossFade(view.node, old);
+            } else {
+                changes = view.rows.map(row => updateRow(row, lines[row.line]));
+                if (changes.some(Boolean)) [old, was, seen] = [ghost(view.node), heightOf(view.node), look()];
+                changes.forEach(change => change?.swap());
+            }
+            view.rows.forEach(row => placeRow(row, lines[row.line], minute));
+            const changed = changes.some(Boolean), whole = changed && look() !== seen;
+            if (whole) crossFade(view.node, old);
+            else if (changed) was = 0;
+            changes.forEach(change => change?.fade(!whole));
+            if (view.foot) {
+                const left = lines[0].reduce((sum, power, i) =>
+                    sum + (power ? Math.max(0, Math.min(30, (i + 1) * 30 - (minute ?? 0))) : 0), 0);
+                const [before, after] = t(day.is_today ? 'powerLeft' : 'powerDay');
+                if (!left) put(view.foot, t('noPowerLeft'));
+                else if (view.foot.children.length) put(view.foot.children[0], spell(left));
+                else view.foot.replaceChildren(before, el('b', '', spell(left)), after);
+            }
+            if (was) settle(view.node, was);
+        };
+
+        const renderDays = (days, now, suspended) => {
+            state.days.splice(days.length).forEach(view => view.card.remove());
+            days.forEach((day, i) => {
+                if (!state.days[i]) {
+                    state.days[i] = { card: el('div', 'card') };
+                    $('days').append(state.days[i].card);
+                }
+                renderDay(state.days[i], day, now, suspended);
+            });
+        };
+
+        const renderNotices = data => {
+            const notes = [];
+            if (data.schedules_suspended) notes.push(t('suspended'));
+            const availability = t('availability')[data.availability];
+            if (availability) notes.push(availability);
+            if (data.days.some(d => d.lines.length > 1)) notes.push(t('multiLine'));
+            if (notes.length) put($('noticeCard'), notes.join(' '));
+            slideCard($('noticeCard'), notes.length > 0);
+
+            const stale = !data.healthy && data.updated_at;
+            if (stale) {
+                const when = new Date(data.updated_at).toLocaleString(t('locale'),
+                    { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+                put($('staleCard'), `${t('stale')}: ${when}`);
+            }
+            slideCard($('staleCard'), Boolean(stale));
+
+            put($('noSchedule'), t('noSchedule'));
+            $('noScheduleCard').classList.toggle('hidden', data.days.length > 0 || data.schedules_suspended);
+        };
+
+        const visibleCards = () => [...document.querySelectorAll('.card')].filter(card => card.offsetParent);
+
+        const open = (before, cards) => {
+            const now = $('now'), slowly = { easing: 'ease' };
+            if (!cards.includes(now)) {
+                const grown = now.offsetHeight - before.height, round = getComputedStyle(now).borderRadius;
+                play(now, [{ backgroundColor: before.colour }, { backgroundColor: getComputedStyle(now).backgroundColor }], OPENING, slowly);
+                play(now, [{ clipPath: `inset(0 0 ${grown}px 0 round ${round})` }, { clipPath: `inset(0 0 0 0 round ${round})` }], OPENING, slowly);
+                swapText($('nowTop'), before.top, 0);
+                [$('next'), $('nowNotice'), $('nowUpdated')].forEach(node => play(node, APPEAR, OPENING, slowly));
+            }
+            cards.forEach(card => play(card, APPEAR, OPENING, slowly));
+        };
+
+        const switchPower = before => {
+            stop($('now'));
+            play($('now'), [{ backgroundColor: before.colour }, { backgroundColor: '#3a3a3c', offset: 0.35 },
+                { backgroundColor: getComputedStyle($('now')).backgroundColor }], SLOW, { easing: 'linear' });
+            swapText($('nowTop'), before.top);
+            if (before.next && state.now.step) swapText($('nextStep'), before.next);
+            if (before.sensed && state.now.sensed) haptic(state.now.on ? 'success' : 'warning');
+        };
+
+        const answer = moved => {
+            const values = state.changed.filter(node => node.offsetParent);
+            values.filter(node => ![...running].some(motion => motion.fades && motion.node.contains(node)))
+                .forEach(node => play(node, FRESHEN, BASE));
+            state.nothingNew = !values.length && !moved;
+        };
+
+        const show = (data, { byHand, returned }) => {
+            const first = !state.now, cards = visibleCards(), now = nowFor(data.days), days = daysNow(data.days, now.date);
+            data = { ...data, days };
+            const before = {
+                ...state.now,
+                colour: getComputedStyle($('now')).backgroundColor,
+                height: $('now').offsetHeight,
+                top: ghost($('nowTop')),
+                next: state.now?.step && ghost($('nextStep')),
+                heights: ['nowTop', 'nextStep', 'nowNotice', 'noticeCard', 'staleCard'].map(id => [$(id), heightOf($(id))])
+            };
+            const earlier = new Set(running);
+            state.changed = [];
+            state.quiet = first || returned;
+            state.lang = document.documentElement.lang = data.lang;
+            renderNow(data, now);
+            renderPacks(data.batteries);
+            renderEnergy(data.inverter);
+            renderNotices(data);
+            renderDays(days, now, data.schedules_suspended);
+            state.quiet = false;
+
+            const fresh = visibleCards().filter(card => !cards.includes(card));
+            if (first) return open(before, fresh);
+            const switched = before.on !== state.now.on;
+            if (switched || !returned) before.heights.forEach(([node, was]) => settle(node, was));
+            if (switched) switchPower(before);
+            else if (!returned && before.next && state.now.step && before.step !== state.now.step) swapText($('nextStep'), before.next);
+            if (!returned) fresh.filter(card => ![...running].some(motion => motion.node === card)).forEach(card => play(card, APPEAR, BASE));
+            if (byHand) answer([...running].some(motion => !earlier.has(motion) && !motion.node.matches('#nowArrow, .ribbon-now')));
+        };
+
+        const dial = url => new Promise((given, refused) => {
+            const ws = new WebSocket(url), link = { data: null, news() {}, lost() {} };
+            let heard = Date.now(), over = false;
+            const patience = setTimeout(() => link.end(), PATIENCE);
+            const pulse = setInterval(() => {
+                if (!link.data) return;
+                if (Date.now() - heard > SILENCE) link.end();
+                else ws.send('ping');
+            }, PULSE);
+            // Not left to onclose: over a dead network that one takes a minute.
+            link.end = () => {
+                if (over) return;
+                over = true;
+                clearTimeout(patience);
+                clearInterval(pulse);
+                ws.close();
+                if (link.data) link.lost();
+                else refused(new Error(`no answer from ${url}`));
+            };
+            ws.onclose = link.end;
+            ws.onmessage = ({ data: text }) => {
+                heard = Date.now();
+                if (over || text === 'pong') return;
+                const news = JSON.parse(text), first = !link.data;
+                link.data = { ...link.data, ...news };
+                if (!first) return link.news(news);
+                clearTimeout(patience);
+                given(link);
+            };
+        });
+
+        const askReserve = async () => {
+            const left = new AbortController(), patience = setTimeout(() => left.abort(), PATIENCE);
+            try {
+                const res = await fetch(`https://${RESERVE}`, { cache: 'no-store', signal: left.signal });
+                if (!res.ok) throw new Error(`reserve HTTP ${res.status}`);
+                const link = { data: await res.json(), lost() {} };
+                const timer = setTimeout(() => link.lost(), RESERVE_REFRESH);
+                link.end = () => clearTimeout(timer);
+                return link;
+            } finally {
+                clearTimeout(patience);
+            }
+        };
+
+        const reach = async () => {
+            try {
+                return await dial(HOME);
+            } catch (err) {
+                if (!RESERVE) throw err;
+            }
+            return dial(`wss://${RESERVE}`).catch(askReserve);
+        };
+
+        let link = null, asking = null, latest = null, failures = 0, again, minute;
+
+        const hangUp = () => {
+            if (!link) return;
+            link.lost = () => {};
+            link.end();
+            link = null;
+        };
+
+        const take = (found, how) => {
+            hangUp();
+            link = found;
+            failures = 0;
+            found.lost = () => {
+                link = null;
+                ask();
+            };
+            found.news = news => {
+                latest = found.data;
+                if (Object.keys(news).join() === 'batteries') renderPacks(news.batteries);
+                else show(latest, {});
+            };
+            show(latest = found.data, how);
+        };
+
+        const ask = async ({ byHand = false, returned = false } = {}) => {
+            if (asking) return;
+            clearTimeout(again);
+            const mine = asking = { byHand, returned };
+            try {
+                const found = await reach();
+                if (mine !== asking) return found.end();
+                take(found, mine);
+            } catch (err) {
+                if (mine !== asking) return;
+                console.error('No data:', err);
+                failures++;
+                if (mine.byHand || failures === 1) {
+                    showToast(t('loadError'));
+                    haptic('error');
+                }
+                if (!state.now) showWaiting(t('error'));
+                if (!link) again = setTimeout(ask, Math.min(1000 * 2 ** failures, 30000));
+            } finally {
+                if (mine === asking) asking = null;
+            }
+        };
+
+        const tick = () => {
+            clearTimeout(minute);
+            minute = setTimeout(() => {
+                if (latest) show(latest, {});
+                tick();
+            }, 60050 - Date.now() % 60000);
+        };
+
+        const showWaiting = text => {
+            put($('nowTitle'), text);
+            if (!$('now').classList.contains('hidden')) return;
+            $('now').classList.remove('hidden');
+            play($('now'), APPEAR, BASE);
+        };
+
+        const turnArrow = () => {
+            const move = (from, to, ms, easing, then) => {
+                stop($('nowArrow'));
+                play($('nowArrow'), [{ transform: `rotate(${from}deg)` }, { transform: `rotate(${to}deg)` }], ms, { easing });
+                setTimeout(then, ms);
+            };
+            const goOn = () => asking?.byHand ? move(180, 540, 430, 'linear', goOn)
+                : move(180, 360, SLOW / 2, 'cubic-bezier(0.3, 0.42, 0.6, 1)', rest);
+            const rest = () => {
+                stop($('nowArrow'));
+                $('nowUpdated').classList.remove('asking');
+                if (!state.nothingNew) return;
+                state.nothingNew = false;
+                const time = $('nowUpdatedTime'), { color } = getComputedStyle(time);
+                play(time, [{ color }, { color: '#fff' }, { color }], SLOW, { easing: 'ease-in-out' });
+            };
+            $('nowUpdated').classList.add('asking');
+            move(0, 180, SLOW / 2, 'cubic-bezier(0.4, 0, 0.7, 0.58)', goOn);
+        };
+
+        const askByHand = () => {
+            if ($('nowUpdated').classList.contains('asking')) return;
+            state.away = false;     // whoever taps it sees it
+            haptic('light', 'impactOccurred');
+            if (asking) asking.byHand = true;
+            else ask({ byHand: true });
+            turnArrow();
+        };
+
+        const leave = () => {
+            state.away = true;
+            running.forEach(motion => motion.end());
+            clearTimeout(again);
+            clearTimeout(minute);
+            if (!state.now) return;
+            asking = null;
+            hangUp();
+        };
+
+        const comeBack = () => {
+            const returned = state.away;
+            state.away = false;
+            tick();
+            if (!link) ask({ returned });
+            else if (latest) show(latest, { returned });
+        };
+
+        // Not WebApp.colorScheme: outside Telegram it says "light" over the dark fallbacks.
+        const applyScheme = () => {
+            const [r, g, b] = (getComputedStyle(document.body).backgroundColor.match(/\d+/g) || [0, 0, 0]).map(Number);
+            document.documentElement.classList.toggle('light', 0.299 * r + 0.587 * g + 0.114 * b > 150);
+        };
+
+        const init = () => {
+            applyScheme();
+            if (state.tg) {
+                state.tg.onEvent?.('themeChanged', applyScheme);
+                state.tg.onEvent?.('activated', comeBack);
+                state.tg.ready();
+                state.tg.expand();
+                state.tg.setHeaderColor?.('secondary_bg_color');
+                state.tg.setBackgroundColor?.('bg_color');    // as the body's: another one flashes at the opening
+            }
+            // Not the window's resize: a scroll bar that comes or goes narrows the card without one.
+            const wires = new ResizeObserver(() => state.wires && drawWires(state.wires));
+            [$('load'), $('load').parentNode].forEach(node => wires.observe(node));
+            document.addEventListener('visibilitychange', () => document.hidden ? leave() : comeBack());
+            $('nowUpdated').addEventListener('click', askByHand);
+            // iOS shows a press (:active) only on a page that listens for touches.
+            document.addEventListener('touchstart', () => {}, { passive: true });
+            setTimeout(() => { if ($('now').classList.contains('hidden')) showWaiting(t('loading')); }, LOADING_AFTER);
+            tick();
+            ask();
+        };
+
+        init();
+    })();
+    </script>
+</body>
+</html>
