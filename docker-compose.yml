@@ -1,0 +1,41 @@
+services:
+  dtek:
+    build: .
+    image: dtek-service:latest
+    container_name: dtek-service
+    restart: unless-stopped
+    # Host network: Wake-on-LAN broadcasts must reach the LAN.
+    network_mode: host
+    # Reaps Chromium's child processes (python would otherwise be PID 1).
+    init: true
+    env_file: .env
+    volumes:
+      # Incapsula cookies (never leave the server); deye/ and lines-krem.jsonl are kept for good.
+      - ./data:/app/data
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  reserve:
+    build:
+      context: .
+      dockerfile: Dockerfile.reserve
+    image: deye-reserve:latest
+    container_name: deye-reserve
+    restart: unless-stopped
+    # Host network: it reads dtek-service on 127.0.0.1:9998 and takes its webhooks on 127.0.0.1:9997.
+    network_mode: host
+    init: true
+    env_file: .env
+    volumes:
+      # The planner's state, Deye token and caches; its archive/, journal-*.jsonl and rescued/ are kept for good.
+      - ./reserve-data:/app/data
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

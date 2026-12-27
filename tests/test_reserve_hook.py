@@ -1,0 +1,335 @@
+import hashlib
+import hmac
+import json
+from dataclasses import replace
+from urllib.parse import urlencode
+
+import pytest
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from fastapi.testclient import TestClient
+
+from app.api import create_app
+from app.collector import SourceCollector
+from app.config import ConfigError, load_settings
+from app.inverter.deye import InverterMonitor, parse_device_latest
+from app.notify.router import Router
+from app.power.state import PowerState, PowerStatus
+from app.reserve_hook import ReserveHook, charge_table, ranges
+from app.service import Service
+from app.storage.memory import MemoryStore
+from app.webapp_auth import webapp_user
+from tests.conftest import BASE_ENV, kyiv
+from tests.test_collector import DAY_OCT1, FakeSite, fact, hours
+from deye_reserve.config import load_config
+from tests.test_inverter import DEYE_ENV, FakeReader, device, grid_monitor
+from tests.test_reserve_service import ENV as RESERVE_ENV
+
+
+def test_reserve_url_needs_the_inverter():
+    assert load_settings({**BASE_ENV, **DEYE_ENV, "DEYE_RESERVE_URL": "http://127.0.0.1:9997/"}).reserve_url \
+        == "http://127.0.0.1:9997/"
+    assert load_settings({**BASE_ENV, "DEYE_RESERVE_URL": "http://127.0.0.1:9997"}).reserve_url is None
+    assert ReserveHook("http://127.0.0.1:9997/").url == "http://127.0.0.1:9997"
+
+
+def test_inverter_latest(monkeypatch):
+    service = Service(load_settings({**BASE_ENV, **DEYE_ENV}), store=MemoryStore(), gateway=object())
+    monkeypatch.setattr("app.api.now_kyiv", lambda: kyiv(2026, 10, 16, 17, 25))
+    http = TestClient(create_app(service))
+    assert http.get("/api/v1/inverter/latest").json()["reading"] is None
+    service.inverter.latest = parse_device_latest(device(), 100)
+    service.inverter._grid = PowerState(PowerStatus.ON, kyiv(2026, 10, 16, 9))
+    body = http.get("/api/v1/inverter/latest").json()
+    assert body["source"] == "krem" and body["grid"] == {"status": "ON", "since": "2026-10-16T09:00:00+03:00"}
+    assert (body["reading"]["soc"], body["reading"]["grid_present"], body["reading"]["stale"]) == (78, True, False)
+    without = Service(load_settings(BASE_ENV), store=MemoryStore(), gateway=object())
+    assert TestClient(create_app(without)).get("/api/v1/inverter/latest").status_code == 404
+
+
+async def test_collector_tells_when_the_schedule_data_changes(settings):
+    calls = []
+    site, clock = FakeSite(), {"now": kyiv(2026, 10, 1, 18)}
+    collector = SourceCollector(settings.source("kem"), site, MemoryStore(), Router(settings),
+                                clock=lambda: clock["now"], on_schedule=calls.append)
+    await collector.cycle()
+    assert calls == []
+    await collector.cycle()
+    assert calls == []
+    site.fact = fact("01.10.2026 19:10", {DAY_OCT1: {"GPV4.1": hours(21, 22)}})
+    await collector.cycle()
+    assert calls == ["01.10.2026 19:10"]
+
+
+async def test_grid_changes_reach_the_hook():
+    store, now, seen = MemoryStore(), [kyiv(2026, 10, 16, 18, 0)], []
+    monitor = grid_monitor(store, now)
+    monitor._on_grid = lambda t: seen.append(t.status)
+    await monitor.restore()
+    on = replace(parse_device_latest(device(), 100), at=kyiv(2026, 10, 16, 17, 59))
+    await monitor.poll(FakeReader(on))
+    assert seen == []
+    now[0] = kyiv(2026, 10, 16, 18, 2, 5)
+    await monitor.poll(FakeReader(replace(on, at=kyiv(2026, 10, 16, 18, 1, 12), grid_present=False)))
+    assert seen == [PowerStatus.OFF]
+
+
+async def test_hook_posts_and_never_raises():
+    got = []
+
+    async def receive(request):
+        got.append((request.match_info["kind"], await request.json()))
+        return web.json_response({}, status=202)
+    app = web.Application()
+    app.router.add_post("/events/{kind}", receive)
+    async with TestServer(app) as server:
+        hook = ReserveHook(str(server.make_url("/")))
+        hook.fire("schedule", "17.10.2026 14:15")
+        await next(iter(hook._tasks))
+    assert got == [("schedule", {"detail": "17.10.2026 14:15"})] and hook.sent == 1
+    dead = ReserveHook("http://127.0.0.1:9")
+    dead.fire("grid", "lost")
+    await next(iter(dead._tasks))
+    assert dead.failures == 1
+    ReserveHook(None).fire("grid", "lost")
+
+
+SUN_ENV = {"DEYE_RESERVE_LATITUDE": "50.0", "DEYE_RESERVE_LONGITUDE": "30.0"}
+
+
+def test_the_krem_mini_app_gets_todays_sun_forecast(monkeypatch, tmp_path):
+    service = Service(load_settings({**BASE_ENV, **DEYE_ENV, **SUN_ENV, "STATE_DIR": str(tmp_path)}),
+                      store=MemoryStore(), gateway=object())
+    service.inverter.latest = parse_device_latest(device(), 100)
+    monkeypatch.setattr("app.api.now_kyiv", lambda: kyiv(2026, 10, 16, 17, 25))
+    service.sun._hours = {"2026-10-16T11": 1400.0, "2026-10-16T12": 1000.0, "2026-10-17T12": 9000.0}
+    http = TestClient(create_app(service))
+    inv = http.get("/api/v1/schedule?source=krem").json()["inverter"]
+    assert (inv["pv_today_kwh"], inv["pv_forecast_kwh"]) == (1.7, 2.4)
+    service.sun._hours = {"2026-10-15T12": 9900.0}
+    assert "pv_forecast_kwh" not in http.get("/api/v1/schedule?source=krem").json()["inverter"]
+
+
+def test_the_tariff_hours_are_deye_reserves():
+    for env in ({}, {"DEYE_RESERVE_NIGHT_START": "22", "DEYE_RESERVE_NIGHT_END": "6"}):
+        deye, reserve = load_settings({**BASE_ENV, **DEYE_ENV, **env}).deye, load_config({**RESERVE_ENV, **env}).params
+        assert (deye.night_start_h, deye.night_end_h) == (reserve.night_start_h, reserve.night_end_h)
+    with pytest.raises(ConfigError, match="NIGHT_END"):
+        load_settings({**BASE_ENV, **DEYE_ENV, "DEYE_RESERVE_NIGHT_END": "23"})
+
+
+def grid_at(h: int, m: int, s: int, kwh: float, d: int = 16):
+    return replace(parse_device_latest(device(), 100), at=kyiv(2026, 10, d, h, m, s), grid_today_kwh=kwh)
+
+
+def grid_split(monitor):
+    body = monitor.payload(monitor.latest.at)
+    return body["grid_night_kwh"], body["grid_day_kwh"]
+
+
+async def test_the_grid_day_is_split_by_tariff_and_kept_across_a_restart(tmp_path):
+    path = str(tmp_path / "grid-day-krem.json")
+    monitor = InverterMonitor(load_settings({**BASE_ENV, **DEYE_ENV}).deye, grid_day_path=path)
+    seen = []
+    for reading in (grid_at(6, 58, 50, 2.1), grid_at(7, 0, 2, 2.2), grid_at(18, 0, 0, 5.0),
+                    grid_at(22, 59, 30, 7.6), grid_at(23, 0, 42, 7.7), grid_at(23, 58, 0, 9.6)):
+        await monitor.poll(FakeReader(reading))
+        seen.append(grid_split(monitor))
+    assert seen == [(2.1, 0.0), (2.1, 0.1), (2.1, 2.9), (2.1, 5.5), (2.2, 5.5), (4.1, 5.5)]
+    with open(path, encoding="utf-8") as f:
+        assert json.load(f) == {"day": "2026-10-16", "marks": {"7": 2.1, "23": 7.6}}
+    restarted = InverterMonitor(load_settings({**BASE_ENV, **DEYE_ENV}).deye, grid_day_path=path)
+    await restarted.restore()
+    await restarted.poll(FakeReader(grid_at(23, 59, 10, 9.7)))
+    assert grid_split(restarted) == (4.2, 5.5)
+    await restarted.poll(FakeReader(grid_at(0, 0, 30, 0.1, d=17)))
+    assert grid_split(restarted) == (0.1, 0.0)
+    await restarted.poll(FakeReader(grid_at(6, 59, 0, 3.0, d=17)))
+    await restarted.poll(FakeReader(grid_at(7, 0, 10, 3.0, d=17)))
+    assert grid_split(restarted) == (3.0, 0.0)
+
+
+async def test_a_missed_tariff_hour_leaves_the_grid_day_whole(tmp_path):
+    deye = load_settings({**BASE_ENV, **DEYE_ENV}).deye
+    late = InverterMonitor(deye)
+    await late.poll(FakeReader(grid_at(9, 0, 0, 3.0)))
+    assert grid_split(late) == (None, None) and late.payload(late.latest.at)["grid_today_kwh"] == 3.0
+    gap = InverterMonitor(deye)
+    await gap.poll(FakeReader(grid_at(6, 40, 0, 2.0)))
+    await gap.poll(FakeReader(grid_at(7, 15, 0, 2.6)))
+    assert grid_split(gap) == (None, None)
+    early = InverterMonitor(deye)                                   # the inverter's midnight came before 23:59
+    for reading in (grid_at(6, 59, 0, 2.0), grid_at(7, 0, 5, 2.0), grid_at(22, 59, 0, 7.0),
+                    grid_at(23, 0, 10, 7.1), grid_at(23, 59, 0, 0.1)):
+        await early.poll(FakeReader(reading))
+    assert grid_split(early) == (None, None)
+    broken = tmp_path / "grid-day-krem.json"
+    broken.write_text("{not json", encoding="utf-8")
+    InverterMonitor(deye, grid_day_path=str(broken)).grid_day.restore()
+
+
+def test_the_krem_mini_app_gets_the_grid_by_tariff(monkeypatch, tmp_path):
+    service = Service(load_settings({**BASE_ENV, **DEYE_ENV, "STATE_DIR": str(tmp_path)}),
+                      store=MemoryStore(), gateway=object())
+    service.inverter.grid_day.follow(grid_at(6, 59, 0, 2.5), grid_at(7, 0, 12, 2.6))
+    service.inverter.latest = parse_device_latest(device(), 100)
+    monkeypatch.setattr("app.api.now_kyiv", lambda: kyiv(2026, 10, 16, 17, 25))
+    inv = TestClient(create_app(service)).get("/api/v1/schedule?source=krem").json()["inverter"]
+    assert (inv["grid_today_kwh"], inv["grid_night_kwh"], inv["grid_day_kwh"]) == (8.0, 2.5, 5.5)
+    assert (tmp_path / "grid-day-krem.json").exists()
+
+
+async def test_the_reserve_gets_the_krem_inverters_day(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.service.now_kyiv", lambda: kyiv(2026, 10, 16, 9))
+    env = {**BASE_ENV, **DEYE_ENV, "STATE_DIR": str(tmp_path)}
+    service = Service(load_settings({**env, **SUN_ENV}), store=MemoryStore(), gateway=object())
+    service.inverter.grid_day.follow(grid_at(6, 59, 0, 2.5), grid_at(7, 0, 12, 2.6))
+    service.sun._hours = {"2026-10-15T12": 1.0, "2026-10-16T12": 6400.0, "2026-10-17T12": 3200.0}
+    grid_day = {"day": "2026-10-16", "marks": {"7": 2.5}, "night_start_h": 23, "night_end_h": 7}
+    pushed = await service.inverter_day("krem")
+    assert pushed["grid_day"] == grid_day and pushed["sun"] == {"2026-10-16": 6.4, "2026-10-17": 3.2}
+    assert pushed["sun_source"]["pv_per_gti"] == 4.0 and pushed["sun_source"]["query"]["latitude"] == 50.0
+    assert await service.inverter_day("kem") is None
+    service = Service(load_settings(env), store=MemoryStore(), gateway=object())
+    service.inverter.grid_day.follow(grid_at(6, 59, 0, 2.5), grid_at(7, 0, 12, 2.6))
+    assert await service.inverter_day("krem") == {"grid_day": grid_day}
+
+
+def test_the_grid_day_takes_marks_noted_elsewhere():
+    grid = InverterMonitor(load_settings({**BASE_ENV, **DEYE_ENV}).deye).grid_day
+    assert grid.payload() == {"day": None, "marks": {}, "night_start_h": 23, "night_end_h": 7}
+    grid.add("2026-10-16", {"23": 7.6})
+    grid.add("2026-10-16", {"7": 2.1, "23": 7.5})
+    grid.add("2026-10-15", {"7": 9.9})
+    grid.add("2026-10-16", {"7": "not a number"})
+    grid.add(None, {"7": 1.0})
+    assert grid.payload()["marks"] == {"7": 2.1, "23": 7.5}
+    assert grid.split(grid_at(23, 40, 0, 8.0)) == (2.6, 5.4)
+    grid.add("2026-10-17", {"7": 0.3})
+    assert grid.payload()["day"] == "2026-10-17" and grid.payload()["marks"] == {"7": 0.3}
+
+
+def slots(*rows):
+    return [{"start": a, "soc": b, "grid_charge": c} for a, b, c in rows]
+
+
+NIGHT_70 = slots((0, 70, True), (420, 45, False), (660, 45, False), (900, 45, False), (1140, 45, False),
+                 (1380, 70, True))
+TOP_UP = slots((0, 70, True), (420, 45, False), (660, 45, False), (1020, 61, True), (1080, 45, False),
+               (1380, 70, True))
+
+
+def span(rows):
+    return [(r["start"], r["end"], r["soc"], r["charge"]) for r in rows]
+
+
+def test_slots_in_a_row_with_the_same_target_are_one_range():
+    as_lists = lambda t: [[s["start"], s["soc"], s["grid_charge"]] for s in t]
+    assert span(ranges(as_lists(NIGHT_70))) == [(420, 1380, 45, False), (1380, 420, 70, True)]
+    assert span(ranges(as_lists(TOP_UP))) == [(420, 1020, 45, False), (1020, 1080, 61, True), (1080, 1380, 45, False),
+                                              (1380, 420, 70, True)]
+    assert span(ranges([[1380, 70, True], [0, 75, True], [420, 45, False], [660, 45, True], [900, 45, False],
+                        [1140, 45, False]])) == [(0, 420, 75, True), (420, 660, 45, False), (660, 900, 45, True),
+                                                 (900, 1380, 45, False), (1380, 1440, 70, True)]
+    assert span(ranges([[m, 45, False] for m in (0, 240, 480, 720, 960, 1200)])) == [(0, 1440, 45, False)]
+    assert ranges([]) == []
+
+
+def plan_body(today, tomorrow, at="2026-10-25T15:00:00+02:00", switch_at="2026-10-25T00:00:00+03:00", **more):
+    return {"at": at, "table": today, "tables": {"2026-10-25": today, "2026-10-26": tomorrow},
+            "switch_at": switch_at, "fallback": None, "kept_from": None, "write": True,
+            "written_table": today, "last_write": {"at": "2026-10-25T07:24:04+02:00", "ok": True}, "why": {}, **more}
+
+
+def test_today_and_tomorrow_are_one_table_when_they_are_the_same():
+    body = charge_table(plan_body(NIGHT_70, NIGHT_70, why={
+        "2026-10-25": {"at": "2026-10-25T07:16:00+02:00", "reasons": ["нічний заряд позаду"]},
+        "2026-10-26": {"at": "2026-10-25T20:10:00+02:00", "reasons": ["опубліковано графік на 26.10"]},
+        "2026-10-24": {"at": "2026-10-24T23:00:00+02:00", "reasons": ["вчорашнє"]}}, at="2026-10-25T20:10:51+02:00"),
+        kyiv(2026, 10, 25, 21, 0))
+    assert [(b["kind"], b["dates"], b["current"], b["from"]) for b in body["blocks"]] == [("both", "25–26.10", True, None)]
+    assert [r["now"] for r in body["blocks"][0]["ranges"]] == [True, False]
+    assert body["status"] == "written" and not body["stale"] and body["at"] == "20:10"
+    assert body["why"] == {"at": "20:10", "reasons": ["опубліковано графік на 26.10"]}
+
+
+def test_tomorrows_table_is_shown_when_it_differs_with_the_time_it_takes_over():
+    plan = plan_body(NIGHT_70, TOP_UP, switch_at="2026-10-25T23:00:00+02:00")
+    body = charge_table(plan, kyiv(2026, 10, 25, 2, 30))
+    assert [(b["kind"], b["dates"], b["current"], b["from"]) for b in body["blocks"]] == [
+        ("today", "25.10", True, None), ("tomorrow", "26.10", False, "23:00")]
+    assert [r.get("now") for r in body["blocks"][0]["ranges"]] == [False, True]
+    assert all("now" not in r for r in body["blocks"][1]["ranges"]) and body["status"] == "written"
+    late = charge_table({**plan, "written_table": TOP_UP}, kyiv(2026, 10, 25, 23, 30))
+    assert [(b["kind"], b["current"]) for b in late["blocks"]] == [("tomorrow", True)] and late["status"] == "written"
+    assert [r["now"] for r in late["blocks"][0]["ranges"]] == [False, False, False, True]
+    assert charge_table(plan, kyiv(2026, 10, 25, 23, 30))["status"] == "pending"
+    assert charge_table({**plan, "write": False, "written_table": None}, kyiv(2026, 10, 25, 23, 30))["status"] == "off"
+    failed = {**plan, "last_write": {"at": "2026-10-25T23:00:30+02:00", "ok": False}}
+    assert charge_table(failed, kyiv(2026, 10, 25, 23, 30))["status"] == "failed"
+    assert charge_table(plan, kyiv(2026, 10, 25, 17, 30))["stale"]
+
+
+def init_data(user_id=123456789, token="2:b", signed=None, **fields):
+    """Signed as Telegram does (core.telegram.org/bots/webapps), independently of the app's code."""
+    fields = {"query_id": "test-query", "user": json.dumps({"id": user_id, "first_name": "В"}),
+              "auth_date": str(int((signed or kyiv(2026, 10, 25, 20, 55)).timestamp())), "signature": "c2lnbmF0dXJl",
+              **fields}
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    return urlencode({**fields, "hash": hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()})
+
+
+def owner_app(monkeypatch, plan=None, **env):
+    service = Service(load_settings({**BASE_ENV, **DEYE_ENV, "DEYE_RESERVE_URL": "http://127.0.0.1:9997",
+                                     "DEYE_RESERVE_CHAT_ID": "123456789", **env}),
+                      store=MemoryStore(), gateway=object())
+    monkeypatch.setattr("app.api.now_kyiv", lambda: kyiv(2026, 10, 25, 21, 0))
+
+    async def fake_plan():
+        return plan
+    service.reserve.plan = fake_plan
+    return service, TestClient(create_app(service))
+
+
+def test_only_the_owner_gets_the_table(monkeypatch):
+    service, http = owner_app(monkeypatch, plan_body(NIGHT_70, NIGHT_70))
+    assert service.settings.owner_id == 123456789
+
+    def get(data=None, source="krem"):
+        headers = {"X-Telegram-Init-Data": data} if data is not None else {}
+        return http.get(f"/api/v1/reserve/table?source={source}", headers=headers)
+    r = get(init_data())
+    assert r.status_code == 200 and r.json()["blocks"][0]["kind"] == "both"
+    assert get().status_code == 403
+    assert get("").status_code == 403
+    assert get(init_data(user_id=12345)).status_code == 403
+    assert get(init_data(token="1:a")).status_code == 403
+    assert get(init_data(signed=kyiv(2026, 10, 23, 20, 0))).status_code == 403
+    forged = init_data().replace("123456789", "123456788")
+    assert get(forged).status_code == 403
+    assert get(init_data() + "&user=%7B%22id%22%3A123456789%7D").status_code == 403
+    assert get(init_data(), source="kem").status_code == 404
+    _, down = owner_app(monkeypatch, None)
+    assert down.get("/api/v1/reserve/table?source=krem",
+                    headers={"X-Telegram-Init-Data": init_data()}).status_code == 503
+
+
+def test_the_owner_is_deye_reserves_private_chat_unless_set():
+    env = {**BASE_ENV, **DEYE_ENV, "DEYE_RESERVE_URL": "http://127.0.0.1:9997"}
+    assert load_settings({**env, "DEYE_RESERVE_CHAT_ID": "123456789"}).owner_id == 123456789
+    assert load_settings({**env, "DEYE_RESERVE_CHAT_ID": "-1001234", "DEYE_RESERVE_OWNER_ID": "42"}).owner_id == 42
+    assert load_settings({**env, "DEYE_RESERVE_CHAT_ID": "-1001234"}).owner_id is None      # a group
+    assert load_settings({**BASE_ENV, **DEYE_ENV, "DEYE_RESERVE_CHAT_ID": "123456789"}).owner_id is None
+    with pytest.raises(ConfigError, match="OWNER_ID"):
+        load_settings({**env, "DEYE_RESERVE_OWNER_ID": "-5"})
+
+
+def test_init_data_is_checked_by_telegrams_rule():
+    now = kyiv(2026, 10, 25, 21, 0)
+    assert webapp_user(init_data(), "2:b", now)["id"] == 123456789
+    assert webapp_user(init_data(), "2:b", kyiv(2026, 10, 27, 21, 0)) is None
+    assert webapp_user(init_data(user="not json"), "2:b", now) is None
+    assert webapp_user("hash=abc", "2:b", now) is None and webapp_user("%%%", "2:b", now) is None
+    assert webapp_user(init_data(), "", now) is None
