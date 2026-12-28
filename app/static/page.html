@@ -399,7 +399,6 @@
                 refresh: 'Refresh. DTEK data last updated',
                 line: 'Line',
                 noSchedule: 'Schedule not published',
-                suspended: '⚠️ Hourly schedules don\'t apply right now, the restoration time may change.',
                 multiLine: 'The house is fed by two lines; DTEK doesn\'t know which one feeds a given flat.',
                 availability: {
                     no_group: 'DTEK has no schedule group for this address.',
@@ -451,7 +450,6 @@
                 refresh: 'Оновити. Дані ДТЕК від',
                 line: 'Лінія',
                 noSchedule: 'Графік не опубліковано',
-                suspended: '⚠️ Графіки погодинних відключень зараз не діють, час відновлення може змінюватися.',
                 multiLine: 'Будинок живлять дві лінії, ДТЕК не знає, яка саме живить конкретну квартиру.',
                 availability: {
                     no_group: 'Для цієї адреси у ДТЕК немає черги відключень.',
@@ -1270,7 +1268,6 @@
 
         const renderNotices = data => {
             const notes = [];
-            if (data.schedules_suspended) notes.push(t('suspended'));
             const availability = t('availability')[data.availability];
             if (availability) notes.push(availability);
             if (data.days.some(d => d.lines.length > 1)) notes.push(t('multiLine'));
