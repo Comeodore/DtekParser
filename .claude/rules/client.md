@@ -19,7 +19,10 @@ the cards its data has: kem the batteries row (`batteries`), krem the energy car
   DTEK's word (`outage`). `nextStep` takes the next switch from today's and tomorrow's slots (one line only, not
   while suspended), else from DTEK's notice. The `outage_updated` time with its arrow is the manual re-ask.
 - Days: today and tomorrow are derived from the phone's Kyiv clock (`nowFor`, `daysNow`), not from `is_today`.
-  Each line is two 12-hour rows: `drawRow` builds a row once per schedule, `placeRow` places it at the minute.
+  Each line is two 12-hour rows: `drawRow` builds a row once per schedule; `placeDay` lays every row (`lay`:
+  widths and hours from the schedule, the width in px and the running stretch), then places it at the minute
+  (`placeRow`). Rows are laid again at every render, once the font is in and, quietly, whenever the days' width
+  changes.
 
 ## Data
 - WebSocket `/api/v1/live?source=<s>` on the page's own host (`app/live.py`): the first message is the whole of
@@ -39,11 +42,23 @@ the cards its data has: kem the batteries row (`batteries`), krem the energy car
   Do not propose merging these.
 - Real power first, DTEK second. The page never says where its data comes from (home or reserve).
 - Chart: power is a green capsule with its length inside and its hours under it; an outage is a thin line broken
-  by its length. The past is dimmed but keeps its numbers; the running stretch shows its length; numbers step
-  aside from the present-minute mark and hide where there is no room. Each piece of a stretch cut by noon
-  carries the stretch's numbers where it has room. A row that is one unbroken stretch already shown in the other
-  row is not drawn, at any hour, and the present-minute mark goes with it; when both rows are the one stretch, the
-  row of the present minute stays (the first on a day that is not today). No loose axis numbers.
+  by its length. A row's width is shared by its pieces in proportion to their time, but every piece holds its
+  number (an outage also 8 px of line on either side) and a longer piece is never narrower than a shorter one of
+  its kind; a row too tight for that first shortens the outages' line, down to none, then takes the numbers of
+  its shortest pieces, all of one kind and length at once, which stay small and bare. On today's card the piece
+  of the present minute also holds its number beside the mark wherever the mark is in it (two numbers and the
+  mark's gaps, a width of its own that longer pieces do not follow); the stubs and the other numbers go for that
+  only where it then fits, else it gives that up first. The present-minute mark, the dimmed past and the numbers
+  stepping aside follow the pieces, time running evenly within each; the widths change only when a stretch ends,
+  sliding like the mark, and nothing else moves with the minute. The past is dimmed but keeps its numbers; the
+  running stretch shows its length; numbers step aside from the mark to its roomier side and hide only where the
+  row could not make that room. Hours sit under the middle of their capsule, moved apart just enough to keep
+  8 px between them, in order, inside the row and each over its own capsule; a row that cannot hold them all
+  drops the hours of its shortest stretches first, those of the running or next power stretch last. Each piece
+  of a stretch cut by noon carries the stretch's numbers where its row leaves them. A row that is one unbroken
+  stretch already shown in the other row is not drawn, at any hour, and the other row stands for the whole day:
+  its piece of that stretch counts with the stretch's whole time, and the mark runs through it all day. When
+  both rows are the one stretch, the first stays. No loose axis numbers.
 - Motion only says that something changed: nothing loops. The page opens as one picture fading in at once in
   400 ms — no staggered cards, no growing capsules, nothing arriving on its own. The power switching is the one
   big moment (colour through dark grey, words swap, one haptic tap). A hidden page or reduced motion moves nothing.

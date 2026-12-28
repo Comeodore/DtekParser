@@ -274,8 +274,6 @@
         }
         .ribbon-hours { position: relative; height: 16px; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--text-secondary); }
         .ribbon-hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-        .ribbon-hours .at-start { left: 1px; transform: none; }
-        .ribbon-hours .at-end { right: 1px; transform: none; }
         .ribbon-hours .soon { color: var(--text-primary); }
 
         .hidden { display: none; }
@@ -971,61 +969,165 @@
         const percent = half => `${half / 24 * 100}%`;
 
         const drawRow = (all, first) => {
-            const slice = all.slice(first, first + 24), capsules = [], outages = [];
+            const slice = all.slice(first, first + 24), pieces = [];
             const node = el('div', 'ribbon'), bar = el('div', 'ribbon-bar'), hoursRow = el('div', 'ribbon-hours');
             const starts = slice.map((_, i) => i).filter(i => i === 0 || slice[i] !== slice[i - 1]);
             starts.forEach((from, k) => {
-                const to = starts[k + 1] ?? 24, own = to - from;
-                const seg = el('div', `ribbon-seg ${slice[from] ? 'on' : 'off'}`);
-                seg.style.left = percent(from);
-                seg.style.width = percent(own);
+                const on = slice[from], own = (starts[k + 1] ?? 24) - from;
+                const seg = el('div', `ribbon-seg ${on ? 'on' : 'off'}`);
                 bar.append(seg);
 
-                let a = first + from, b = first + to;
-                while (a > 0 && all[a - 1] === slice[from]) a--;
-                while (b < all.length && all[b] === slice[from]) b++;
-                const length = el('span', slice[from] ? 'ribbon-length' : 'ribbon-off', hours(b - a));
+                let a = first + from, b = a + own;
+                while (a > 0 && all[a - 1] === on) a--;
+                while (b < all.length && all[b] === on) b++;
+                const length = el('span', on ? 'ribbon-length' : 'ribbon-off', hours(b - a));
                 seg.append(length);
-                if (!slice[from]) {
-                    outages.push({ a, b, from, own, seg, length });
-                    return;
-                }
-                // Keeps its hours without room unless the other piece shows them: else a short stretch cut by noon shows none.
-                const other = b - a - own, main = own > other || (own === other && !first);
-                const label = el('span', '', span(a, b)), centre = from + own / 2;
-                const half = label.textContent.length * 7 / 11 / 2;     // ~7 px a character, half-hours 11-13 px
-                if (centre < half) label.classList.add('at-start');
-                else if (centre > 24 - half) label.classList.add('at-end');
-                else label.style.left = percent(centre);
-                hoursRow.append(label);
-                const lo = Math.min(Math.max(centre - half, 0), 24 - 2 * half);
-                capsules.push({ a, b, from, own, main, seg, length, label, lo, hi: lo + 2 * half });
+                const label = on ? el('span', '', span(a, b)) : null;
+                if (label) hoursRow.append(label);
+                pieces.push({ a, b, from, own, on, seg, length, label });
             });
-            capsules.forEach(c => { c.clash = capsules.some(d => d !== c && d.lo < c.hi && c.lo < d.hi); });
             const past = el('div', 'ribbon-past'), mark = el('div', 'ribbon-now');
             bar.append(past, mark);
             node.append(bar, hoursRow);
-            return { first, node, bar, hoursRow, past, mark, capsules, outages, at: null, placed: false,
-                key: JSON.stringify([slice, [...capsules, ...outages].map(c => [c.a, c.b])]) };
+            return { first, node, bar, hoursRow, past, mark, pieces, capsules: pieces.filter(piece => piece.on),
+                at: null, placed: false, key: JSON.stringify([slice, pieces.map(piece => [piece.a, piece.b])]) };
         };
 
-        const JUMP = 1 / 6;
+        const JUMP = 1 / 6, STUB = 8, ROOM = 4, APART = 8;
 
-        const halfHourOf = row => (row.bar.clientWidth || 312) / 24;
-        const wideOf = length => length.textContent.length * 6.6 + 6;
-        const fits = (row, { own, length }) => wideOf(length) <= own * halfHourOf(row) + 1;
-        const roomy = (row, piece) => !piece.clash && fits(row, piece);
-        const pieces = row => [...row.capsules, ...row.outages];
-        const roomyTwin = (row, { a, b }) => pieces(row.other).some(piece => piece.a === a && piece.b === b && roomy(row.other, piece));
+        const pen = document.createElement('canvas').getContext('2d');
+        const wideOf = node => pen.measureText(node.textContent).width;
+        const sum = values => values.reduce((total, value) => total + value, 0);
+
+        const pack = (boxes, width) => {
+            const groups = [];
+            boxes.forEach(box => {
+                let group = { boxes: [box], wide: box.wide, homes: box.home };
+                for (;;) {
+                    group.at = Math.min(Math.max(group.homes / group.boxes.length, 0), width - group.wide);
+                    const last = groups[groups.length - 1];
+                    if (!last || last.at + last.wide + APART <= group.at) break;
+                    groups.pop();
+                    group = { boxes: [...last.boxes, ...group.boxes], wide: last.wide + APART + group.wide,
+                        homes: last.homes + group.homes - group.boxes.length * (last.wide + APART) };
+                }
+                groups.push(group);
+            });
+            groups.forEach(group => group.boxes.reduce((at, box) => {
+                box.at = at;
+                return at + box.wide + APART;
+            }, group.at));
+        };
+
+        const glide = (node, style) => {
+            const keys = Object.keys(style), was = Object.fromEntries(keys.map(key => [key, node.style[key]]));
+            Object.assign(node.style, style);
+            const moved = keys.some(key => was[key] !== node.style[key]) && keys.every(key => was[key] && node.style[key]);
+            if (moved && !node.classList.contains('hidden')) {
+                stop(node);
+                play(node, [was, style], BASE);
+            }
+            return moved;
+        };
+
+        const twin = (row, { a, b }) => row.other.pieces.some(piece => piece.a === a && piece.b === b
+            && piece.numbered && (!piece.on || piece.labelled));
+
+        // By the schedule, the width and the stretch of the present minute: within a stretch nothing it places may move
+        // with the minute. Whether a row stands alone is decided without the minute: rows never come or go in a day.
+        const lay = (row, all, now, width, trial) => {
+            const unit = width / 24, { pieces, first } = row;
+            let lone = false;
+            if (!trial) {
+                lay(row, all, null, width, true);
+                const [only, more] = row.other.pieces;
+                lone = !more && twin(row.other, only) && (!first || pieces[1]);
+            }
+            pen.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+            pieces.forEach(piece => {
+                const since = lone ? piece.a - first : piece.from, time = lone ? piece.b - piece.a : piece.own;
+                Object.assign(piece, { wide: wideOf(piece.length) + 6, numbered: true, since, time,
+                    share: time * 24 / (lone ? 48 : 24) });
+            });
+            const here = now === null ? null : now / 30 - first;
+            const running = here === null ? null : pieces.find(({ since, time }) => since <= here && here < since + time);
+            let beside = Boolean(running);
+            // Room for the number on either side of the mark: twice placeLength's 3 px gap and 1 px margin.
+            const box = piece => piece === running && beside ? 2 * piece.wide + 8 : piece.wide;
+            const need = (piece, stub, wide = piece.wide) => piece.numbered
+                ? (wide + 2 * (piece.on ? ROOM : stub)) / unit : piece.share;
+            const least = stub => pieces.map(piece => Math.max(need(piece, stub, box(piece)), ...pieces.filter(other =>
+                other.on === piece.on && other.share < piece.share).map(other => need(other, stub))));
+            let stub = STUB;
+            for (;;) {
+                const tight = sum(least(0)), loose = sum(least(STUB));
+                if (tight <= 24) {
+                    if (loose > 24) stub *= (24 - tight) / (loose - tight);
+                    break;
+                }
+                const rest = pieces.filter(piece => piece.numbered && piece !== running);
+                if (rest.length) {
+                    const { on, share } = rest.reduce((p, q) => q.share < p.share ? q : p);
+                    rest.filter(piece => piece.on === on && piece.share === share).forEach(piece => { piece.numbered = false; });
+                } else {
+                    // No room for the running piece even so: the others keep their numbers, it asks for less.
+                    pieces.forEach(piece => { piece.numbered = true; });
+                    if (beside) beside = false;
+                    else running.numbered = false;
+                }
+            }
+            least(stub).forEach((min, i) => { pieces[i].min = min; });
+            let scale = 1, tied = [];
+            for (;;) {
+                const more = pieces.filter(piece => !tied.includes(piece) && piece.min > scale * piece.share);
+                if (!more.length) break;
+                tied = [...tied, ...more];
+                const free = 24 - sum(tied.map(piece => piece.share));
+                scale = free && (24 - sum(tied.map(piece => piece.min))) / free;
+            }
+            pieces.reduce((x, piece) => {
+                Object.assign(piece, { x, w: Math.max(piece.min, scale * piece.share) });
+                return x + piece.w;
+            }, 0);
+
+            const next = now === null ? -1 : all.findIndex((power, i) => power && (i + 1) * 30 > now);
+            const soon = row.capsules.find(({ a, b }) => a <= next && next < b);
+            const boxes = row.capsules.map(piece => {
+                const centre = piece.x + piece.w / 2, wide = wideOf(piece.label);
+                const half = piece.label.textContent.length * 7 / 11 / 2;     // ~7 px a character, half-hours 11-13 px
+                return { piece, wide,
+                    home: centre < half ? 1 : centre > 24 - half ? width - 1 - wide : centre * unit - wide / 2 };
+            });
+            const kept = [...boxes], long = ({ piece }) => piece.b - piece.a;
+            const off = ({ piece, wide, at }) => at + wide <= piece.x * unit + 1 || at >= (piece.x + piece.w) * unit - 1;
+            for (;;) {
+                if (sum(kept.map(box => box.wide + APART)) <= width + APART) {
+                    pack(kept, width);
+                    if (!kept.some(off)) break;
+                }
+                const rest = kept.filter(box => box.piece !== soon);
+                kept.splice(kept.indexOf((rest.length ? rest : kept).reduce((p, q) => long(q) < long(p) ? q : p)), 1);
+            }
+            boxes.forEach(box => { box.piece.labelled = kept.includes(box); });
+            if (trial) return;
+            row.moved = pieces.map(({ seg, x, w }) => glide(seg, { left: percent(x), width: percent(w) })).some(Boolean);
+            kept.forEach(({ piece, wide, at }) => glide(piece.label, { left: percent((at + wide / 2) / unit) }));
+            row.capsules.forEach(({ label, labelled }) => label.classList.toggle('hidden', !labelled));
+            Object.assign(row, { unit, lone, soon });
+        };
+
+        const shift = (row, here) => {
+            const piece = row.pieces.find(({ since, time }) => here < since + time) ?? row.pieces[row.pieces.length - 1];
+            return piece.x + (here - piece.since) * (piece.w / piece.time);
+        };
 
         // left in %, the rest in px: the row may be resized before the next minute.
-        const placeLength = (row, piece, now, wanted) => {
-            const { a, b, from, own, seg, length } = piece;
+        const placeLength = (row, piece, now) => {
+            const { a, b, x, w, seg, length, wide } = piece;
             const over = now !== null && b * 30 <= now, going = now !== null && a * 30 <= now && !over;
-            const halfHour = halfHourOf(row), line = own * halfHour;
-            const wide = wideOf(length), half = wide / 2, apart = half + 3;
-            const mark = going ? (now / 30 - row.first - from) * halfHour : -Infinity;
-            let at = line / 2, shown = wanted && fits(row, piece);
+            const line = w * row.unit, half = wide / 2, apart = half + 3;
+            const mark = going ? (shift(row, now / 30 - row.first) - x) * row.unit : -Infinity;
+            let at = line / 2, shown = piece.numbered;
             if (Math.abs(mark - at) < apart) {
                 at = mark <= at ? mark + apart : mark - apart;
                 shown = shown && at - half >= 1 && at + half <= line - 1;
@@ -1034,40 +1136,35 @@
             length.classList.toggle('over', over);
             length.classList.toggle('dimmed', going && at < mark);
             length.style.left = `${at / line * 100}%`;
-            seg.classList.toggle('bare', shown && !going && (line - wide) / 2 < 4);
+            seg.classList.toggle('bare', shown && !going && (line - wide) / 2 < ROOM);
         };
 
-        const placeRow = (row, all, now) => {
+        const placeRow = (row, now) => {
             const toggle = (node, shown) => node.classList.toggle('hidden', !shown);
-            const next = now === null ? -1 : all.findIndex((power, i) => power && (i + 1) * 30 > now);
-            const here = now === null ? null : now / 30 - row.first, [only, more] = pieces(row);
-            const kept = pieces(row.other).length === 1 && (now === null ? !row.first : here >= 0 && here < 24);
-            const gone = !more && roomyTwin(row, only) && !kept;
+            const here = now === null ? null : now / 30 - row.first, gone = row.other.lone;
+            const [start, end] = row.lone ? [-row.first, 48 - row.first] : [0, 24];
             const drawn = row.placed && !row.node.classList.contains('hidden');
             toggle(row.node, !gone);
-            row.capsules.forEach(capsule => {
-                const { a, b, label } = capsule, shown = roomy(row, capsule) || capsule.main && !roomyTwin(row, capsule);
-                toggle(label, shown);
-                placeLength(row, capsule, now, shown);
-                label.classList.toggle('soon', a <= next && next < b);
-            });
-            row.outages.forEach(outage => placeLength(row, outage, now, true));
-            const anyHours = row.capsules.some(c => !c.label.classList.contains('hidden'));
+            row.pieces.forEach(piece => placeLength(row, piece, now));
+            row.capsules.forEach(piece => piece.label.classList.toggle('soon', piece === row.soon));
+            const anyHours = row.capsules.some(piece => piece.labelled);
             if (drawn && !gone) slide(row.hoursRow, anyHours);
             else toggle(row.hoursRow, anyHours);
             row.placed = true;
 
-            toggle(row.past, here > 0);
-            row.past.style.width = percent(Math.min(here, 24));
-            const at = here !== null && here >= 0 && here < 24 ? here : null;
+            toggle(row.past, here !== null && here > start);
+            const width = percent(shift(row, Math.min(here, end)));
+            if (row.moved) glide(row.past, { width });
+            else row.past.style.width = width;
+            const at = here !== null && here >= start && here < end ? here : null, place = at === null ? null : shift(row, at);
             toggle(row.mark, at !== null);
-            if (at !== null) row.mark.style.left = percent(at);
+            if (at !== null) row.mark.style.left = percent(place);
             const step = at !== null && row.at !== null ? at - row.at : 0;
             if (step && Math.abs(step) <= JUMP) {
                 stop(row.mark);
-                play(row.mark, [{ transform: `translateX(${-step / 24 * row.bar.clientWidth}px)` }, { transform: 'none' }], BASE);
+                play(row.mark, [{ transform: `translateX(${(row.place - place) * row.unit}px)` }, { transform: 'none' }], BASE);
             }
-            row.at = at;
+            Object.assign(row, { at, place });
         };
 
         const drawDay = (day, lines, suspended) => {
@@ -1114,15 +1211,19 @@
             };
         };
 
+        const placeDay = view => {
+            const width = view.node.clientWidth || 312;
+            view.rows.forEach(row => lay(row, view.lines[row.line], view.minute, width));
+            view.rows.forEach(row => placeRow(row, view.minute));
+        };
+
         const renderDay = (view, day, now, suspended) => {
             const minute = day.is_today ? now.minute : null;
             const lines = day.is_today || published(day) ? day.lines.map(line => halves(line.slots)) : [];
             const key = JSON.stringify([state.lang, day.date, day.is_today, suspended, lines.length && day.lines.map(line => line.name)]);
             let was = 0, old, seen, changes = [];
-            // A row that comes or goes moves all under it, and a row not redrawn can show or hide hours that follow
-            // the other row: either way the day fades as a whole.
-            const look = () => view.rows.map((row, i) => [row.node.classList.contains('hidden'),
-                ...(changes[i] ? [] : row.capsules.map(c => c.label.classList.contains('hidden')))]).join();
+            // A row that comes or goes moves all under it: the day fades as a whole.
+            const look = () => view.rows.map(row => row.node.classList.contains('hidden')).join();
             if (view.key !== key) {
                 old = view.node && ghost(view.node);
                 if (old) {
@@ -1139,7 +1240,8 @@
                 if (changes.some(Boolean)) [old, was, seen] = [ghost(view.node), heightOf(view.node), look()];
                 changes.forEach(change => change?.swap());
             }
-            view.rows.forEach(row => placeRow(row, lines[row.line], minute));
+            Object.assign(view, { lines, minute });
+            placeDay(view);
             const changed = changes.some(Boolean), whole = changed && look() !== seen;
             if (whole) crossFade(view.node, old);
             else if (changed) was = 0;
@@ -1432,6 +1534,17 @@
             // Not the window's resize: a scroll bar that comes or goes narrows the card without one.
             const wires = new ResizeObserver(() => state.wires && drawWires(state.wires));
             [$('load'), $('load').parentNode].forEach(node => wires.observe(node));
+            // The chart is laid out in pixels by its text as rendered: again once the font is in or the days' width changes.
+            document.fonts?.load('12px "Kem Zen Hei"').then(() => latest && show(latest, {}), () => {});
+            let width = 0;
+            new ResizeObserver(([{ contentRect }]) => {
+                if (contentRect.width === width) return;
+                width = contentRect.width;
+                const quiet = state.quiet;
+                state.quiet = true;
+                state.days.forEach(placeDay);
+                state.quiet = quiet;
+            }).observe($('days'));
             document.addEventListener('visibilitychange', () => document.hidden ? leave() : comeBack());
             $('nowUpdated').addEventListener('click', askByHand);
             // iOS shows a press (:active) only on a page that listens for touches.
