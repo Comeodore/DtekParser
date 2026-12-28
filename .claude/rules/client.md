@@ -59,6 +59,10 @@ the cards its data has: kem the batteries row (`batteries`), krem the energy car
   stretch already shown in the other row is not drawn, at any hour, and the other row stands for the whole day:
   its piece of that stretch counts with the stretch's whole time, and the mark runs through it all day. When
   both rows are the one stretch, the first stays. No loose axis numbers.
+- Under the chart of a day with one line, in small grey text: on today's card, not while suspended, the power still
+  to come ("Ще 3г зі світлом"); then on every such day, suspended too, the day's totals by the schedule, the hours
+  with power green and without red ("За день: 7,5г зі світлом · 16,5г без"). A zero part is left out and the
+  other said in full ("За день: 24г без світла").
 - Motion only says that something changed: nothing loops. The page opens as one picture fading in at once in
   400 ms — no staggered cards, no growing capsules, nothing arriving on its own. The power switching is the one
   big moment (colour through dark grey, words swap, one haptic tap). A hidden page or reduced motion moves nothing.

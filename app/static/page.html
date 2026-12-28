@@ -230,6 +230,7 @@
         .day-note b { color: var(--text-on); }
         .day-line { font-size: 13px; color: var(--text-secondary); margin: var(--spacing-md) 0 var(--spacing-sm); }
         .day-foot { margin-top: 14px; }
+        .day-foot div + div { margin-top: 4px; }
         .ribbon:not(.hidden) + .ribbon { margin-top: 18px; }
         .ribbon-bar { position: relative; height: 24px; }
         .ribbon-seg, .ribbon-past { position: absolute; top: 0; bottom: 0; }
@@ -426,8 +427,8 @@
                 noTomorrow: 'tomorrow not published',
                 notice: { emergency: 'DTEK: emergency repairs', planned: 'DTEK: planned works', other: 'DTEK: outage' },
                 powerLeft: ['', ' of power left today'],
-                powerDay: ['', ' of power'],
                 noPowerLeft: 'No power left today',
+                total: ['All day: ', ' of power', ' without', ' without power'],
                 notPublished: 'Not published yet',
                 today: 'Today',
                 tomorrow: 'Tomorrow'
@@ -477,8 +478,8 @@
                 noTomorrow: 'графіка на завтра ще немає',
                 notice: { emergency: 'ДТЕК: аварійні роботи', planned: 'ДТЕК: планові роботи', other: 'ДТЕК: відключення' },
                 powerLeft: ['Ще ', ' зі світлом'],
-                powerDay: ['', ' зі світлом'],
                 noPowerLeft: 'Сьогодні світла більше не буде',
+                total: ['За день: ', ' зі світлом', ' без', ' без світла'],
                 notPublished: 'Ще не опубліковано',
                 today: 'Сьогодні',
                 tomorrow: 'Завтра'
@@ -1180,9 +1181,14 @@
                 rows.push(am, pm);
                 node.append(am.node, pm.node);
             });
-            const foot = lines.length === 1 && !suspended ? el('div', 'day-foot day-note') : null;
-            if (foot) node.append(foot);
-            return { node, rows, foot };
+            const left = lines.length === 1 && day.is_today && !suspended ? el('div') : null;
+            const total = lines.length === 1 ? el('div') : null;
+            if (total) {
+                const foot = el('div', 'day-foot day-note');
+                foot.append(...[left, total].filter(Boolean));
+                node.append(foot);
+            }
+            return { node, rows, left, total };
         };
 
         const updateRow = (row, all) => {
@@ -1244,13 +1250,21 @@
             if (whole) crossFade(view.node, old);
             else if (changed) was = 0;
             changes.forEach(change => change?.fade(!whole));
-            if (view.foot) {
+            if (view.left) {
                 const left = lines[0].reduce((sum, power, i) =>
-                    sum + (power ? Math.max(0, Math.min(30, (i + 1) * 30 - (minute ?? 0))) : 0), 0);
-                const [before, after] = t(day.is_today ? 'powerLeft' : 'powerDay');
-                if (!left) put(view.foot, t('noPowerLeft'));
-                else if (view.foot.children.length) put(view.foot.children[0], spell(left));
-                else view.foot.replaceChildren(before, el('b', '', spell(left)), after);
+                    sum + (power ? Math.max(0, Math.min(30, (i + 1) * 30 - minute)) : 0), 0);
+                const [before, after] = t('powerLeft');
+                if (!left) put(view.left, t('noPowerLeft'));
+                else if (view.left.children.length) put(view.left.children[0], spell(left));
+                else view.left.replaceChildren(before, el('b', '', spell(left)), after);
+            }
+            if (view.total) {
+                const on = lines[0].filter(Boolean).length, off = lines[0].length - on;
+                const [all, power, short, long] = t('total'), parts = [[all]];
+                if (on) parts.push([hours(on), 'on'], [power]);
+                if (on && off) parts.push([' · ']);
+                if (off) parts.push([hours(off), 'off'], [on ? short : long]);
+                putParts(view.total, parts);
             }
             if (was) settle(view.node, was);
         };
