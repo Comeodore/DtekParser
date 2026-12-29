@@ -18,7 +18,7 @@ class ScheduleChange(str, Enum):
 class ScheduleEvent:
     day: date
     change: ScheduleChange
-    schedule: Optional[DaySchedule]   # None when DTEK withdrew the day entirely
+    schedule: DaySchedule
     previous: Optional[DaySchedule]
 
 

@@ -111,11 +111,6 @@
             border-left: 3px solid var(--warn);
         }
 
-        .notice.muted {
-            color: var(--text-secondary);
-            border-left-color: rgba(84, 84, 88, 0.35);
-        }
-
         #days {
             display: flex;
             flex-direction: column;
@@ -277,6 +272,8 @@
         .ribbon-hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
         .ribbon-hours .soon { color: var(--text-primary); }
 
+        .reserve { font-size: 12px; line-height: 16px; text-align: center; color: var(--text-secondary); }
+
         .hidden { display: none; }
 
         @media (prefers-reduced-motion: reduce) {
@@ -350,13 +347,14 @@
         </div>
 
         <div class="card notice hidden" id="noticeCard"></div>
-        <div class="card notice muted hidden" id="staleCard"></div>
 
         <div class="card hidden" id="noScheduleCard">
             <div class="empty-state" id="noSchedule"></div>
         </div>
 
         <div id="days"></div>
+
+        <div class="reserve hidden" id="reserve"></div>
     </div>
 
     <div class="toast" id="toast"></div>
@@ -406,7 +404,6 @@
                     voluntary: 'Ask the building management for the outage schedule.',
                     cek: 'Power at this address is managed by another operator.'
                 },
-                stale: 'Data may be outdated, last successful update',
                 loadError: '⚠️ Load error',
                 watt: 'W',
                 volt: 'V',
@@ -431,7 +428,8 @@
                 total: ['All day: ', ' of power', ' without', ' without power'],
                 notPublished: 'Not published yet',
                 today: 'Today',
-                tomorrow: 'Tomorrow'
+                tomorrow: 'Tomorrow',
+                reserve: 'Running on the backup Cloudflare Worker'
             },
             uk: {
                 locale: 'uk-UA',
@@ -457,7 +455,6 @@
                     voluntary: 'Графік відключень уточнюйте в ОСББ/ЖЕК/керуючій компанії.',
                     cek: 'Електропостачання за цією адресою забезпечує інша компанія.'
                 },
-                stale: 'Дані можуть бути застарілими, останнє оновлення',
                 loadError: '⚠️ Помилка',
                 watt: 'Вт',
                 volt: 'В',
@@ -482,7 +479,8 @@
                 total: ['За день: ', ' зі світлом', ' без', ' без світла'],
                 notPublished: 'Ще не опубліковано',
                 today: 'Сьогодні',
-                tomorrow: 'Завтра'
+                tomorrow: 'Завтра',
+                reserve: 'Працює через резервний Cloudflare Worker'
             }
         };
 
@@ -1288,19 +1286,14 @@
             if (notes.length) put($('noticeCard'), notes.join(' '));
             slideCard($('noticeCard'), notes.length > 0);
 
-            const stale = !data.healthy && data.updated_at;
-            if (stale) {
-                const when = new Date(data.updated_at).toLocaleString(t('locale'),
-                    { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-                put($('staleCard'), `${t('stale')}: ${when}`);
-            }
-            slideCard($('staleCard'), Boolean(stale));
+            if (data.reserve) put($('reserve'), t('reserve'));
+            slideCard($('reserve'), Boolean(data.reserve));
 
             put($('noSchedule'), t('noSchedule'));
             $('noScheduleCard').classList.toggle('hidden', data.days.length > 0 || data.schedules_suspended);
         };
 
-        const visibleCards = () => [...document.querySelectorAll('.card')].filter(card => card.offsetParent);
+        const visibleCards = () => [...document.querySelectorAll('.card, .reserve')].filter(card => card.offsetParent);
 
         const open = (before, cards) => {
             const now = $('now'), slowly = { easing: 'ease' };
@@ -1339,7 +1332,7 @@
                 height: $('now').offsetHeight,
                 top: ghost($('nowTop')),
                 next: state.now?.step && ghost($('nextStep')),
-                heights: ['nowTop', 'nextStep', 'nowNotice', 'noticeCard', 'staleCard'].map(id => [$(id), heightOf($(id))])
+                heights: ['nowTop', 'nextStep', 'nowNotice', 'noticeCard'].map(id => [$(id), heightOf($(id))])
             };
             const earlier = new Set(running);
             state.changed = [];

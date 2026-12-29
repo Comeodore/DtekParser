@@ -9,6 +9,7 @@ from app.dtek.models import DaySchedule, Snapshot
 from app.dtek.protocol import build_snapshot, parse_fact, parse_house
 from app.engine.detector import Baseline, detect
 from app.engine.events import Event, ScheduleEvent
+from app.engine.hold import hold
 from app.inverter.grid_day import GridDay
 from app.inverter.reading import STALE_S, DeyeError, InverterReading, parse_device_latest
 from app.inverter.sun import daily, hourly
@@ -19,8 +20,6 @@ from app.power.state import PowerState, PowerStatus, next_state
 from app.power.verdict import Actual
 from app.timeutil import KYIV_TZ
 
-# The reader reads every 5 min and backs off after a refused read.
-PAGE_STALE = timedelta(minutes=15)
 # The GX logs to VRM every minute.
 VICTRON_FRESH = timedelta(minutes=10)
 BATTERY_FRESH = timedelta(minutes=5)
@@ -45,16 +44,12 @@ def to_show(shown: dict[date, DaySchedule], events: Iterable[Event], snapshot: S
     due: list[DaySchedule] = []
     for day in (today, today + timedelta(days=1)):
         previous, current = shown.get(day), snapshot.day(day)
-        if day in reported:
-            if current is not None:
-                seen[day] = current
-            continue
         if current is None or snapshot.schedules_suspended:
             if previous is not None:
                 seen[day] = previous
             continue
         from_hour = local_now.hour if day == today else 0
-        if previous is None or previous.view(from_hour) != current.view(from_hour):
+        if day not in reported and (previous is None or previous.view(from_hour) != current.view(from_hour)):
             due.append(current)
         seen[day] = current
     return seen, due
@@ -64,8 +59,8 @@ def _at(ms: Optional[float]) -> Optional[datetime]:
     return datetime.fromtimestamp(ms / 1000, KYIV_TZ) if ms else None
 
 
-def _snapshot(request: dict, fetched_at: datetime) -> Snapshot:
-    return build_snapshot(
+def _snapshot(request: dict, fetched_at: datetime, baseline: Optional[Baseline]) -> Snapshot:
+    read = build_snapshot(
         request["source"],
         parse_house(request["answer"], request["building"]),
         parse_fact(request["fact"]),
@@ -73,6 +68,7 @@ def _snapshot(request: dict, fetched_at: datetime) -> Snapshot:
         fetched_at,
         request.get("groups") or (),
     )
+    return hold(read, baseline, _at(request["now"]))
 
 
 def deye_readings(deye: Optional[dict]) -> dict[str, InverterReading]:
@@ -147,15 +143,18 @@ def inverter_now(deye: Optional[dict], now: datetime, home: Optional[dict] = Non
 
 
 def page(request: dict) -> dict:
+    """`snapshot` as home pushed it, or a read with home's pushed `baseline`."""
     now = _at(request["now"])
     read_at = _at(request["read_at"])
     actual, batteries = power_now(request.get("victron"), request.get("deye"), now)
     inverter = inverter_now(request.get("deye"), now, request.get("inverter"), request.get("grid_day"),
                             request.get("sun"))
     actual = actual or grid_now(inverter, request.get("powers") or [])
-    snapshot = Snapshot.from_dict(request["snapshot"]) if request.get("snapshot") else _snapshot(request, read_at)
-    return page_payload(snapshot, now, request["lang"], now - read_at < PAGE_STALE, read_at, inverter, batteries,
-                        actual)
+    if request.get("snapshot"):
+        snapshot = Snapshot.from_dict(request["snapshot"])
+    else:
+        snapshot = _snapshot(request, read_at, Baseline.from_dict(request.get("baseline")))
+    return page_payload(snapshot, now, request["lang"], read_at, True, inverter, batteries, actual)
 
 
 def _ms(at: datetime) -> int:
@@ -163,9 +162,9 @@ def _ms(at: datetime) -> int:
 
 
 def _context(request: dict) -> Optional[Snapshot]:
-    if request.get("answer"):
-        return _snapshot(request, _at(request["read_at"]))
     baseline = Baseline.from_dict(request.get("baseline"))
+    if request.get("answer"):
+        return _snapshot(request, _at(request["read_at"]), baseline)
     if baseline is None:
         return None
     return Snapshot(request["source"], _at(request.get("read_at") or request["now"]), (),
@@ -190,8 +189,9 @@ def power(request: dict) -> dict:
 def process(request: dict) -> dict:
     """`shown` round-trips through worker.js: absent sends no schedules, [] means the chats were shown none."""
     now = _at(request["now"])
-    snapshot = _snapshot(request, now)
-    detection = detect(Baseline.from_dict(request.get("baseline")), snapshot, now, request["fingerprint"])
+    baseline = Baseline.from_dict(request.get("baseline"), request["fingerprint"])
+    snapshot = _snapshot(request, now, baseline)
+    detection = detect(baseline, snapshot, now, request["fingerprint"])
     source = SimpleNamespace(name=request["source"], lang=request["lang"], notify_outages=request["notify_outages"])
     reply = {
         "baseline": detection.baseline.to_dict(),

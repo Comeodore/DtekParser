@@ -250,6 +250,34 @@ async def test_reserve_shows_the_schedule_once_it_applies_again(pipeline):
     assert reply["texts"] == ["📅 <b>Today's schedule</b> (01.10)\n\n🔴 21:00 – 23:00"]
 
 
+BLANK = {"sub_type": "", "start_date": "", "end_date": "", "type": "", "sub_type_reason": [], "voluntarily": None, "cek": None}
+
+
+async def test_the_reserve_holds_what_a_read_lacks(pipeline):
+    collector, site, _, _, edge = pipeline
+    whole = {DAY_OCT1: {"GPV4.1": hours(21, 22)}, DAY_OCT2: {"GPV4.1": hours(8, 9)}}
+    site.fact = fact("01.10.2026 17:50", whole)
+    await collector.cycle()
+    push = edge.calls[-1][2]
+    read = reserve_reads(site, push)
+    assert len(read(kyiv(2026, 10, 1, 18, 10))["texts"]) == 1
+    house, site.answer["data"]["7"] = site.answer["data"]["7"], BLANK
+    state = {"on": True, "since": ms(kyiv(2026, 10, 1, 7, 30))}
+    for minute in range(15, 60, 5):
+        now = kyiv(2026, 10, 1, 18, minute)
+        reply = read(now)
+        assert reply["texts"] == [] and reply["baseline"] == push["baseline"]
+        page = reserve_page(site, now, baseline=push["baseline"])
+        assert [d["date"] for d in page["days"]] == ["2026-10-01", "2026-10-02"] and page["availability"] == "ok"
+    off = power_call(site, kyiv(2026, 10, 1, 21, 2), state, False, kyiv(2026, 10, 1, 21, 1), baseline=push["baseline"])
+    assert "23:00" in off["texts"][0]
+    assert reserve_page(site, now)["availability"] == "no_group"
+    site.answer["data"]["7"], site.fact = house, fact("01.10.2026 19:10", [])
+    assert read(kyiv(2026, 10, 1, 19, 15))["texts"] == []
+    site.fact = fact("01.10.2026 19:20", {**whole, DAY_OCT2: {"GPV4.1": hours()}})
+    assert read(kyiv(2026, 10, 1, 19, 25))["events"] == ["schedule 2026-10-02 cleared"]
+
+
 def test_dtek_news_expires_sooner_than_power_messages(settings):
     router, now = Router(settings), kyiv(2026, 10, 1, 18)
     snapshot = Snapshot("kem", now, ("GPV4.1",), (one(date(2026, 10, 2), off=[8]),), None, "", "")
@@ -287,20 +315,18 @@ def test_reserve_page_shows_the_last_read_and_the_victron():
     victron = {"grid": False, "grid_since": ms(kyiv(2026, 10, 1, 19, 2)), "grid_at": ms(now) - 40_000,
                "soc": 71.5, "battery_w": -420, "battery_at": ms(now) - 40_000}
     page = reserve_page(site, now, read_at=kyiv(2026, 10, 1, 19, 27), victron=victron)
-    assert page["healthy"] is True
-    assert page["updated_at"].startswith("2026-10-01T19:27")
+    assert page["reserve"] is True and page["updated_at"].startswith("2026-10-01T19:27")
     assert [d["date"] for d in page["days"]] == ["2026-10-01", "2026-10-02"]
     assert (page["power"]["state"], page["power"]["since"], page["power"]["verdict"]) == ("off", "19:02", "agree")
     assert page["batteries"] == [{"name": "home", "soc": 71.5, "battery_w": -420, "stale": False}]
 
 
-def test_reserve_page_without_fresh_data_says_so():
+def test_reserve_page_without_fresh_power_data_says_so():
     site = FakeSite()
     now = kyiv(2026, 10, 1, 19, 30)
     old = ms(now) - 20 * 60_000
     victron = {"grid": True, "grid_since": None, "grid_at": old, "soc": 40, "battery_w": 0, "battery_at": old}
     page = reserve_page(site, now, read_at=kyiv(2026, 10, 1, 19, 10), victron=victron)
-    assert page["healthy"] is False
     assert page["power"] is None
     assert page["batteries"] == [{"name": "home", "soc": 40, "battery_w": 0, "stale": True}]
 
@@ -407,11 +433,11 @@ async def test_the_batteries_source_pushes_what_the_reserve_reads_deye_with(pipe
     assert "deye" not in edge.calls[-1][2]
 
 
-def power_call(site, now, state, on, at, battery="71%", lang="en"):
+def power_call(site, now, state, on, at, battery="71%", lang="en", **extra):
     return brain.power({
         "source": "kem", "now": ms(now), "lang": lang, "building": "7",
         "answer": copy.deepcopy(site.answer), "fact": copy.deepcopy(site.fact), "names": {"GPV4.1": "Черга 4.1"},
-        "read_at": ms(now), "state": state, "observed": {"on": on, "at": ms(at), "battery": battery},
+        "read_at": ms(now), "state": state, "observed": {"on": on, "at": ms(at), "battery": battery}, **extra,
     })
 
 
@@ -424,7 +450,8 @@ def test_reserve_power_messages_are_the_home_services():
     off = power_call(site, kyiv(2026, 10, 1, 19, 2), first["state"], False, kyiv(2026, 10, 1, 19, 1))
     transition = PowerTransition(PowerStatus.OFF, kyiv(2026, 10, 1, 19, 1), kyiv(2026, 10, 1, 7, 30), "71%")
     snapshot = brain._snapshot({"source": "kem", "building": "7", "answer": site.answer, "fact": site.fact,
-                                "names": {"GPV4.1": "Черга 4.1"}}, kyiv(2026, 10, 1, 19, 2))
+                                "names": {"GPV4.1": "Черга 4.1"}, "now": ms(kyiv(2026, 10, 1, 19, 2))},
+                               kyiv(2026, 10, 1, 19, 2), None)
     assert off["texts"] == [render_power(transition, snapshot, kyiv(2026, 10, 1, 19, 2), "en")]
     assert "21:00" in off["texts"][0]
     assert off["state"] == {"on": False, "since": ms(kyiv(2026, 10, 1, 19, 1))}
@@ -498,19 +525,21 @@ async def test_the_reserves_newer_read_is_shown_while_dtek_fails_here(pipeline):
     newer = fact("01.10.2026 18:05", {DAY_OCT1: {"GPV4.1": hours()}, DAY_OCT2: {"GPV4.1": hours(8, 9)}})
     edge.read = reserve_kept(site, newer, kyiv(2026, 10, 1, 18, 8))
     await collector.cycle()
-    snapshot, at, fresh = collector.shown()
-    assert at == kyiv(2026, 10, 1, 18, 8) and fresh
+    snapshot, at, reserve = collector.shown()
+    assert at == kyiv(2026, 10, 1, 18, 8) and reserve
     assert [d.date for d in snapshot.days] == [date(2026, 10, 1), date(2026, 10, 2)]
     assert collector.last_success == kyiv(2026, 10, 1, 18) and not collector.healthy() and texts(store) == []
     clock["now"] = kyiv(2026, 10, 1, 18, 12)
     await collector.cycle()
     assert edge.calls[-1][2]["known"] == ms(kyiv(2026, 10, 1, 18, 8)) and collector.shown()[1] == kyiv(2026, 10, 1, 18, 8)
-    # Fresh for 15 minutes, as on the reserve's own page.
-    assert collector.shown(kyiv(2026, 10, 1, 18, 22))[2] and not collector.shown(kyiv(2026, 10, 1, 18, 24))[2]
+    clock["now"] = kyiv(2026, 10, 1, 18, 15)
+    edge.read = {**reserve_kept(site, fact("01.10.2026 18:12", {}), kyiv(2026, 10, 1, 18, 13)), "house": BLANK}
+    await collector.cycle()
+    assert collector.shown()[1] == kyiv(2026, 10, 1, 18, 13) and collector.shown()[0].days == snapshot.days
     site.fail = False
     clock["now"] = kyiv(2026, 10, 1, 18, 30)
     await collector.cycle()
-    assert collector.shown()[1] == kyiv(2026, 10, 1, 18, 30) and collector.reserve_latest is None
+    assert collector.shown()[1:] == (kyiv(2026, 10, 1, 18, 30), False) and collector.reserve_latest is None
     collector.adopt(reserve_kept(site, newer, kyiv(2026, 10, 1, 18, 20)))
     collector.adopt({"read_at": ms(kyiv(2026, 10, 1, 18, 40)), "house": None})
     assert collector.reserve_latest is None
@@ -529,6 +558,7 @@ async def test_the_mini_app_and_the_power_messages_go_by_the_shown_data(monkeypa
     monkeypatch.setattr("app.api.now_kyiv", lambda: kyiv(2026, 10, 1, 18, 10))
     page = TestClient(create_app(service)).get("/api/v1/schedule?source=kem").json()
     assert page["updated_at"].startswith("2026-10-01T18:08") and [d["date"] for d in page["days"]][-1] == "2026-10-02"
+    assert page["reserve"] is True
 
 
 async def test_a_claim_hands_back_the_reserves_grid_marks(pipeline):
@@ -579,7 +609,7 @@ def test_reserve_page_shows_the_home_services_push_when_it_is_newer():
     now = kyiv(2026, 10, 1, 19, 30)
     page = brain.page({"source": "kem", "now": ms(now), "snapshot": snapshot.to_dict(), "read_at": ms(pushed_at),
                        "lang": "en"})
-    assert page["healthy"] is True and page["updated_at"].startswith("2026-10-01T19:28")
+    assert page["reserve"] is True and page["updated_at"].startswith("2026-10-01T19:28")
     assert [d["date"] for d in page["days"]] == ["2026-10-01", "2026-10-02"]
 
 

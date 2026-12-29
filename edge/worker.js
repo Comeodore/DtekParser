@@ -245,10 +245,10 @@ async function telegram(token, chat, text) {
 
 const KYIV_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv" });
 
-// A day or an outage notice gone is reported only once it stays gone for a few reads, so those reads must reach
-// dtek-brain even when nothing else changed.
+// An outage notice gone is reported only once it stays gone for a few reads, so those reads must reach dtek-brain
+// even when nothing else changed.
 function confirming(baseline) {
-  return Object.keys(baseline?.absent || {}).length > 0 || (baseline?.clear_streak || 0) > 0;
+  return (baseline?.clear_streak || 0) > 0;
 }
 
 function nextSend(outbox, now) {
@@ -476,7 +476,7 @@ export class Watcher extends DurableObject {
     const { home } = await rowsFor(this.env, source);
     if (!home?.body?.baseline) return { error: "no push from the home service yet" };
     const baseline = structuredClone(home.body.baseline);
-    if (body.forget === "days" || body.forget === "all") Object.assign(baseline, { days: [], absent: {} });
+    if (body.forget === "days" || body.forget === "all") Object.assign(baseline, { days: [] });
     if (body.forget === "outage" || body.forget === "all") Object.assign(baseline, { outage: null, clear_streak: 0 });
     const shown = body.forget === "shown" || body.forget === "all" ? [] : home.body.baseline.days || [];
     await this.ctx.storage.put({ source, shadow: { since: Date.now(), baseline, queued: 0 }, shadow_shown: shown });
@@ -995,6 +995,7 @@ async function judgePower(env, source, home, edge, observed, now, writes) {
           fact: read.fact,
           names: read.names,
           read_at: read.read_at,
+          baseline: push.baseline,
         }
       : push.baseline
         ? { baseline: push.baseline, read_at: home.at }
@@ -1073,6 +1074,7 @@ async function pageBody(env, source, now) {
         fact: read.fact,
         names: read.names,
         read_at: read.read_at,
+        baseline: push.baseline,
       };
   return env.BRAIN.page(
     JSON.stringify({

@@ -54,7 +54,7 @@ def test_schedule_for_explicit_source(client, monkeypatch):
     http, _ = client
     monkeypatch.setattr("app.api.now_kyiv", lambda: kyiv(2026, 10, 1, 12, 1))
     body = http.get("/api/v1/schedule?source=kem").json()
-    assert body["lang"] == "en" and body["healthy"]
+    assert body["lang"] == "en" and body["updated_at"].startswith("2026-10-01T12:00") and body["reserve"] is False
     assert body["outage"]["kind"] == "emergency"
     line = body["days"][0]["lines"][0]
     assert line["name"] == "Черга 4.1"
@@ -104,7 +104,7 @@ def test_the_reserve_serves_the_same_page():
 def test_source_without_data_yet(client):
     http, _ = client
     body = http.get("/api/v1/schedule?source=krem").json()
-    assert body["outage"] is None and body["days"] == [] and not body["healthy"]
+    assert body["outage"] is None and body["days"] == [] and body["updated_at"] is None
     assert http.get("/api/v1/schedule?source=nope").status_code == 404
 
 

@@ -96,8 +96,8 @@ def create_app(service: Service) -> FastAPI:
             forecast = service.sun.of(now.date())
             if forecast is not None:
                 inverter["pv_forecast_kwh"] = forecast
-        snapshot, at, fresh = collector.shown(now)
-        return page_payload(snapshot, now, collector.config.lang, fresh, at, inverter, batteries_for(name, now),
+        snapshot, at, reserve = collector.shown()
+        return page_payload(snapshot, now, collector.config.lang, at, reserve, inverter, batteries_for(name, now),
                             actual_for(name, now))
 
     live = Live(page_for)

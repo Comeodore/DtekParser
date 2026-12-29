@@ -28,6 +28,12 @@ def test_names_dtek_does_not_have_are_still_seen_as_missing():
     assert reader.house_read(RawData(RAW.answer, {**RAW.fact, "data": []}, {}), "7")["fact"]["data"] == []
 
 
+def test_a_house_without_a_group_is_a_read():
+    blank = dict(HOUSE, sub_type_reason=[])
+    read = reader.house_read(RawData({"result": True, "data": {"7": blank}}, RAW.fact, RAW.names), "7")
+    assert read["house"] == blank and read["fact"] == {**RAW.fact, "data": {"1": {}}}
+
+
 def test_a_house_dtek_does_not_name_is_an_error():
     with pytest.raises(LookupError):
         reader.house_read(RAW, "44")

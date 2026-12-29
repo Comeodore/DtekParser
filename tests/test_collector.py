@@ -132,6 +132,80 @@ async def test_restart_does_not_resend_or_swallow(pipeline, settings):
     assert len(texts(store)) == 1
 
 
+async def test_a_house_given_blank_for_ten_minutes_says_nothing_and_stays_shown(pipeline, caplog):
+    collector, site, store, clock = pipeline
+    caplog.set_level("INFO", logger="app.collector")
+    site.fact = fact("01.10.2026 06:50", {DAY_OCT1: {"GPV4.1": hours(19, 20)}})
+    whole = dict(fixture("outage_entries_20261001.json")["emergency"], sub_type_reason=["GPV4.1"])
+    site.answer["data"]["7"] = whole
+    await collector.cycle()
+    before = collector.latest
+    site.answer["data"]["7"] = {**{key: "" for key in whole}, "sub_type_reason": [], "voluntarily": None, "cek": None}
+    for minute in range(1, 11):
+        clock["now"] = kyiv(2026, 10, 1, 18, minute)
+        assert await collector.cycle()
+        assert (collector.latest.days, collector.latest.outage) == (before.days, before.outage)
+    assert collector.latest.availability is before.availability
+    assert store.data.sources["kem"].snapshot == collector.latest.to_dict()
+    site.answer["data"]["7"] = whole
+    for minute in (11, 12):
+        clock["now"] = kyiv(2026, 10, 1, 18, minute)
+        await collector.cycle()
+    assert texts(store) == []
+    assert [r.message for r in caplog.records if "lack" in r.message] == [
+        "[kem] DTEK's answer lacks the house's group and its notice: holding the last known",
+        "[kem] no longer holding what DTEK's answer lacked: the house's group and its notice"]
+
+
+async def test_a_house_given_blank_over_midnight_says_nothing(pipeline, caplog):
+    collector, site, store, clock = pipeline
+    caplog.set_level("INFO", logger="app.collector")
+    whole = dict(fixture("outage_entries_20261001.json")["emergency"], sub_type_reason=["GPV4.1"])
+    site.answer["data"]["7"] = whole
+    await collector.cycle()
+    notice = collector.latest.outage
+    site.answer["data"]["7"] = {**dict.fromkeys(whole, ""), "sub_type_reason": []}
+    for clock["now"] in (kyiv(2026, 10, 1, 23, 58), kyiv(2026, 10, 1, 23, 59), kyiv(2026, 10, 2, 0, 0),
+                         kyiv(2026, 10, 2, 0, 1), kyiv(2026, 10, 2, 0, 2)):
+        assert await collector.cycle()
+        assert collector.latest.outage == notice
+    assert collector.latest.days == ()
+    site.answer["data"]["7"] = whole
+    for clock["now"] in (kyiv(2026, 10, 2, 0, 4), kyiv(2026, 10, 2, 0, 5)):
+        await collector.cycle()
+    assert texts(store) == []
+    assert [r.message for r in caplog.records if "lack" in r.message] == [
+        "[kem] DTEK's answer lacks the house's group and its notice: holding the last known",
+        "[kem] no longer holding what DTEK's answer lacked: the house's group and its notice"]
+
+
+@pytest.mark.parametrize("lacking", [{DAY_OCT1: {"GPV4.1": hours()}}, []], ids=["tomorrow-missing", "no-days-at-all"])
+async def test_only_a_published_day_without_outages_cancels_them(pipeline, caplog, lacking):
+    collector, site, store, clock = pipeline
+    site.fact = fact("01.10.2026 19:40", {DAY_OCT1: {"GPV4.1": hours()}, DAY_OCT2: {"GPV4.1": hours(8, 9)}})
+    await collector.cycle()
+    days = collector.latest.days
+    site.fact = fact("01.10.2026 19:50", lacking)
+    for minute in range(30):
+        clock["now"] = kyiv(2026, 10, 1, 20, minute)
+        await collector.cycle()
+    assert texts(store) == [] and collector.latest.days == days
+    assert len([r for r in caplog.records if "DTEK's answer lacks" in r.message and "02.10" in r.message]) == 1
+    site.fact = fact("01.10.2026 20:30", {DAY_OCT1: {"GPV4.1": hours()}, DAY_OCT2: {"GPV4.1": hours()}})
+    await collector.cycle()
+    assert texts(store) == ["📅 <b>Tomorrow's outages cancelled</b> (02.10)\n\n"
+                            "⏭ Next outage: tomorrow 08:00 – 10:00 → <b>—</b>\n\n✅ No outages planned"]
+
+
+async def test_todays_outages_published_away_are_no_more(pipeline):
+    collector, site, store, _ = pipeline
+    site.fact = fact("01.10.2026 06:50", {DAY_OCT1: {"GPV4.1": hours(19, 20)}})
+    await collector.cycle()
+    site.fact = fact("01.10.2026 18:05", {DAY_OCT1: {"GPV4.1": hours()}})
+    await collector.cycle()
+    assert len(texts(store)) == 1 and texts(store)[0].endswith("✅ No more outages today")
+
+
 async def test_emergency_notice_and_restoration_change(pipeline):
     collector, site, store, clock = pipeline
     await collector.cycle()
@@ -226,6 +300,14 @@ async def test_krem_shows_the_chosen_line_and_journals_the_other(tmp_path, caplo
     clock["now"] = kyiv(2026, 10, 1, 12, 30)
     await restarted.cycle()
     assert path.read_text() == before
+
+    house = site.answer["data"]["2"]
+    site.answer["data"]["2"] = dict(house, sub_type_reason=[])
+    await restarted.cycle()
+    site.answer["data"]["2"] = house
+    await restarted.cycle()
+    rows = [json.loads(line) for line in path.read_text().removeprefix(before).splitlines()]
+    assert [(r["groups"], r["shown"]) for r in rows] == [([], []), (["GPV3.1", "GPV2.2"], ["GPV2.2"])]
 
 
 async def test_krem_without_a_choice_keeps_no_journal(settings, tmp_path):

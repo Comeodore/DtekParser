@@ -24,7 +24,8 @@ page. Home claims a source back before its next detection, so nothing is sent tw
 - `Watcher` Durable Object, one per source: the reserve's turn and baseline, the outbox, and the open stand-in
   page sockets (hibernating). Its namespace is named `dtek-watch-test_Watcher`: it is the live one.
 - `dtek-brain` (Python worker, service binding `BRAIN`): runs `app/brain.py` and every app module it imports,
-  packed by `edge/bundle.py` (the import rule: `server.md`).
+  packed by `edge/bundle.py` (the import rule: `server.md`). It holds what a read lacks as home does (`hold`):
+  the news from the turn's own baseline, the page and the power messages from the one home pushed.
 - Reader: DTEK refuses Cloudflare's addresses, so the cron dispatches `.github/workflows/dtek-read.yml`
   (`edge/reader.py` on `app/dtek/client.py`, Playwright). The reader takes its orders from `POST /reader` and
   brings its reads back there, proving itself with the run's OIDC token, so GitHub holds no secret. It reads
@@ -54,8 +55,8 @@ page. Home claims a source back before its next detection, so nothing is sent tw
   day's 13,000 GB-s; going over stops both until the UTC day turns. So nothing new may wake or hold a Durable
   Object while home is alive: no DO call from the push or cron path, no timer left running (`within`, never
   `AbortSignal.timeout`). The only exceptions are a page served from here and the reader's check reads.
-- 10 ms of CPU per invocation: a read goes to `dtek-brain` only when it changed or a removal is being confirmed,
-  page data is held 20 s, and messages go 3 per alarm.
+- 10 ms of CPU per invocation: a read goes to `dtek-brain` only when it changed or a notice's end is being
+  confirmed, page data is held 20 s, and messages go 3 per alarm.
 - Never hand home's DTEK cookies or session to a runner or any other address: DTEK may ban the home address.
   One browser session per run; stop at the first refusal.
 - The reader prints only whether it read and an error's name, never an address or an error's text: its log is

@@ -23,6 +23,8 @@ the cards its data has: kem the batteries row (`batteries`), krem the energy car
   widths and hours from the schedule, the width in px and the running stretch), then places it at the minute
   (`placeRow`). Rows are laid again at every render, once the font is in and, quietly, whenever the days' width
   changes.
+- Under the days, last on the page: the reserve line (`#reserve`), shown while the payload's `reserve` is true. It
+  is no card but opens, comes and goes as one (`visibleCards`, `slideCard`).
 
 ## Data
 - WebSocket `/api/v1/live?source=<s>` on the page's own host (`app/live.py`): the first message is the whole of
@@ -40,7 +42,11 @@ the cards its data has: kem the batteries row (`batteries`), krem the energy car
   gradients. Its layout is fixed: headline + tag, since; divider; next step; divider; DTEK's notice; DTEK's update
   time with the refresh arrow in the bottom-right corner. A DTEK notice beside "power left today" is intended.
   Do not propose merging these.
-- Real power first, DTEK second. The page never says where its data comes from (home or reserve).
+- Real power first, DTEK second. The page never says where its data comes from (home or reserve), but for the one
+  small grey line at the very bottom, "Працює через резервний Cloudflare Worker". It goes by the payload's
+  `reserve` alone, never by the socket the page is on: home sends true too while it shows the reserve's read of
+  DTEK.
+- DTEK's update time in the first card is all the page says about the data's age: no notice of outdated data.
 - Chart: power is a green capsule with its length inside and its hours under it; an outage is a thin line broken
   by its length. A row's width is shared by its pieces in proportion to their time, but every piece holds its
   number (an outage also 8 px of line on either side) and a longer piece is never narrower than a shorter one of

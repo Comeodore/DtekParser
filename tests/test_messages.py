@@ -32,9 +32,9 @@ def test_today_cleared():
                     "⏭ Next outage: 16:00 – 17:00 → <b>—</b>\n\n✅ No more outages today")
 
 
-def test_tomorrow_withdrawn():
-    text = render_schedule(ScheduleEvent(OCT2, ScheduleChange.CLEARED, None, one(OCT2, [8])),
-                           snapshot([one(OCT1)]), kyiv(2026, 10, 1, 21), "uk")
+def test_tomorrow_cleared():
+    text = render_schedule(ScheduleEvent(OCT2, ScheduleChange.CLEARED, one(OCT2), one(OCT2, [8])),
+                           snapshot([one(OCT1), one(OCT2)]), kyiv(2026, 10, 1, 21), "uk")
     assert text == ("📅 <b>Відключення на завтра скасовано</b> (02.10)\n\n"
                     "⏭ Наступне відключення: завтра 08:00 – 09:00 → <b>—</b>\n\n✅ Відключень не заплановано")
 

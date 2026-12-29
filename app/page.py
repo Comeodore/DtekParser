@@ -8,16 +8,17 @@ from app.power.verdict import Actual, power_status
 from app.timeutil import KYIV_TZ
 
 
-def page_payload(snapshot: Optional[Snapshot], now: datetime, lang: str, healthy: bool,
-                 updated_at: Optional[datetime], inverter: Optional[dict] = None,
-                 batteries: Optional[list[dict]] = None, actual: Optional[Actual] = None) -> dict:
+def page_payload(snapshot: Optional[Snapshot], now: datetime, lang: str, updated_at: Optional[datetime],
+                 reserve: bool, inverter: Optional[dict] = None, batteries: Optional[list[dict]] = None,
+                 actual: Optional[Actual] = None) -> dict:
+    """`reserve`: what is shown comes through the reserve."""
     payload = {
         "power": power_status(actual, snapshot, now, lang),
         "inverter": inverter,
         "batteries": batteries or [],
         "lang": lang,
-        "healthy": healthy,
         "updated_at": updated_at.isoformat() if updated_at else None,
+        "reserve": reserve,
         "outage": None,
         "days": [],
         "schedule_updated": "",

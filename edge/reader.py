@@ -38,7 +38,7 @@ class WatchedPool(BrowserPool):
 
 def house_read(raw: RawData, building: str) -> dict:
     house = (raw.answer.get("data") or {}).get(building)
-    if not house:
+    if not isinstance(house, dict):
         raise LookupError("the house is not in the answer")
     groups = set(house.get("sub_type_reason") or [])
     data = raw.fact.get("data")

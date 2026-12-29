@@ -137,7 +137,7 @@ def render_schedule(event: ScheduleEvent, snapshot: Snapshot, now: datetime, lan
     empty_key = "no_more_today" if is_today else "no_outages"
     next_day = snapshot.day(event.day + timedelta(days=1))
 
-    if event.change is ScheduleChange.CLEARED or event.schedule is None:
+    if event.change is ScheduleChange.CLEARED:
         title = _t(lang, "today_changed" if is_today else "tomorrow_cleared")
         body = _t(lang, empty_key)
     else:
@@ -185,9 +185,6 @@ def _span_text(lang: str, period: Period) -> str:
 
 def _moved(event: ScheduleEvent, snapshot: Snapshot, now: datetime, lang: str) -> list[str]:
     """By the schedule, not the power really there: the reserve must send the same text."""
-    shown = event.schedule or event.previous
-    if shown is None:
-        return []
     today = _today(now)
     tomorrow = today + timedelta(days=1)
     minute = minute_of_day(now)
@@ -197,8 +194,9 @@ def _moved(event: ScheduleEvent, snapshot: Snapshot, now: datetime, lang: str) -
         return _timeline(_same_line(days[today], line), _same_line(days[tomorrow], line))
 
     rows = []
-    for i, line in enumerate(shown.lines):
-        suffix = f" ({_t(lang, 'line')} {i + 1})" if len(shown.lines) > 1 else ""
+    lines = event.schedule.lines
+    for i, line in enumerate(lines):
+        suffix = f" ({_t(lang, 'line')} {i + 1})" if len(lines) > 1 else ""
         old, new = periods(event.previous, line), periods(event.schedule, line)
         now_old, now_new = _ongoing(old, minute), _ongoing(new, minute)
         end_old = (now_old or _begun_over(old, minute, now_new) or (None, None))[1]

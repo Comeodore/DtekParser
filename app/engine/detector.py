@@ -8,8 +8,7 @@ from app.dtek.models import DaySchedule, Outage, Snapshot
 from app.engine.events import Event, OutageChange, OutageEvent, ScheduleChange, ScheduleEvent
 from app.timeutil import KYIV_TZ
 
-# One odd answer must not give a false "cancelled" and then a "published" a minute later.
-ABSENT_CONFIRMATIONS = 3
+# One odd answer must not give a false "no longer reports an outage" and then the same outage a minute later.
 CLEAR_CONFIRMATIONS = 2
 BASELINE_VERSION = 1
 
@@ -19,8 +18,10 @@ class Baseline:
     fingerprint: str
     days: dict[date, DaySchedule] = field(default_factory=dict)
     outage: Optional[Outage] = None
-    absent: dict[date, int] = field(default_factory=dict)
     clear_streak: int = 0
+
+    def day(self, day: date) -> Optional[DaySchedule]:
+        return self.days.get(day)
 
     def to_dict(self) -> dict:
         return {
@@ -28,20 +29,19 @@ class Baseline:
             "fingerprint": self.fingerprint,
             "days": [d.to_dict() for d in self.days.values()],
             "outage": self.outage.to_dict() if self.outage else None,
-            "absent": {d.isoformat(): n for d, n in self.absent.items()},
             "clear_streak": self.clear_streak,
         }
 
     @classmethod
-    def from_dict(cls, data: Optional[dict]) -> Optional["Baseline"]:
-        if not data or data.get("version") != BASELINE_VERSION:
+    def from_dict(cls, data: Optional[dict], fingerprint: Optional[str] = None) -> Optional["Baseline"]:
+        """None as well for a baseline of another `fingerprint`, when one is given."""
+        if not data or data.get("version") != BASELINE_VERSION or fingerprint not in (None, data["fingerprint"]):
             return None
         days = (DaySchedule.from_dict(d) for d in data.get("days", ()))
         return cls(
             fingerprint=data["fingerprint"],
             days={d.date: d for d in days},
             outage=Outage.from_dict(data.get("outage")),
-            absent={date.fromisoformat(k): int(v) for k, v in data.get("absent", {}).items()},
             clear_streak=int(data.get("clear_streak", 0)),
         )
 
@@ -53,10 +53,14 @@ class Detection:
     initialized: bool = False
 
 
+def watched_days(now: datetime) -> tuple[date, date]:
+    today = now.astimezone(KYIV_TZ).date()
+    return today, today + timedelta(days=1)
+
+
 def detect(baseline: Optional[Baseline], snapshot: Snapshot, now: datetime, fingerprint: str) -> Detection:
-    local_now = now.astimezone(KYIV_TZ)
-    today = local_now.date()
-    watched = (today, today + timedelta(days=1))
+    """A day `snapshot` lacks is no event: what is only missing from an answer is filled in by `hold` before."""
+    watched = watched_days(now)
 
     if baseline is None or baseline.fingerprint != fingerprint:
         initial = Baseline(
@@ -68,36 +72,23 @@ def detect(baseline: Optional[Baseline], snapshot: Snapshot, now: datetime, fing
 
     events: list[Event] = []
     suspended = snapshot.schedules_suspended
+    hour = now.astimezone(KYIV_TZ).hour
     days: dict[date, DaySchedule] = {}
-    absent: dict[date, int] = {}
 
     for day in watched:
-        previous = baseline.days.get(day)
-        current = snapshot.day(day)
-        from_hour = local_now.hour if day == today else 0
-
+        previous, current = baseline.day(day), snapshot.day(day)
         if current is None:
-            if previous is None:
-                continue
-            streak = baseline.absent.get(day, 0) + 1
-            if streak < ABSENT_CONFIRMATIONS:
-                days[day] = previous
-                absent[day] = streak
-                continue
-            if not suspended and previous.has_outages(from_hour):
-                events.append(ScheduleEvent(day, ScheduleChange.CLEARED, None, previous))
             continue
-
         days[day] = current
         if suspended:
             continue
-        change = _classify(previous, current, from_hour)
+        change = _classify(previous, current, hour if day == watched[0] else 0)
         if change is not None:
             events.append(ScheduleEvent(day, change, current, previous))
 
     outage, clear_streak, outage_events = _detect_outage(baseline, snapshot.outage)
     events.extend(outage_events)
-    return Detection(events, Baseline(fingerprint, days, outage, absent, clear_streak))
+    return Detection(events, Baseline(fingerprint, days, outage, clear_streak))
 
 
 def _classify(previous: Optional[DaySchedule], current: DaySchedule, from_hour: int) -> Optional[ScheduleChange]:

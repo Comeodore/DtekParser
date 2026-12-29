@@ -21,10 +21,11 @@ the mini app on each source's port.
 
 ## Map
 - `service.py` wires the parts and runs every loop under `supervise`. `live.py` is the page's WebSocket push.
-- `collector.py`: one cycle = fetch, strict parse (`dtek/protocol.py`), `engine/detector.py`, `notify/router.py`,
-  one transaction.
-- `dtek/client.py`: one shared Chromium, one context per site, seeded with `data/state-<source>.json`. It parks
-  the tab on robots.txt and calls `getHomeNum` with fetch().
+- `collector.py`: one cycle = fetch, strict parse (`dtek/protocol.py`), `engine/hold.py`, `engine/detector.py`,
+  `notify/router.py`, one transaction.
+- `dtek/client.py`: one shared Chromium, one context per site, seeded with `data/state-<source>.json`. It takes
+  the cookies and the CSRF token from the shutdowns page, parks the tab on robots.txt and calls `getHomeNum` with
+  fetch(). A relaunch leaves the other source's page in the old browser, which closes with its last context.
 - `edge.py` hands over with the reserve. `brain.py` never runs here: it is the reserve's `dtek-brain`.
 - `power/verdict.py`: real power against DTEK, for the page's headline. `power/state.py`: the transition rule.
 - `inverter/`: `deye.py` times its polls to the logger's ~72 s upload, `grid_day.py` splits grid use into night and
@@ -45,6 +46,14 @@ the mini app on each source's port.
 
 ## Invariants
 - A failed fetch or parse never reaches the detector. Snapshot, baseline and messages commit in one transaction.
+- Only a day DTEK publishes without outages clears a schedule. Today or tomorrow missing from an answer, or the
+  house without its group (then its blank notice too), is filled with the last known by `hold` before anything
+  detects from, words, stores or shows it, here and in the reserve. The collector logs when holding begins and ends.
+  "Building-managed" and "other operator" are DTEK's word: nothing is held.
+- The schedule comes from `getHomeNum` alone: for hours at a time DTEK serves the page without its
+  `DisconSchedule`. `fact` and `preset` come only for an `updateFact` that is not empty and differs from the
+  server's own stamp, so the first ask sends a constant old one. Some of DTEK's backends lag by a day: a fact
+  older than the held one is not taken, and the held one is dropped after 6 h, so that no wrong stamp stays.
 - The schema is `SCHEMA_SQL`, run at every start: idempotent DDL only. One instance per `DB_SCHEMA` (advisory
   lock: a second one waits 120 s, then exits).
 - `power_events` row 1 is kem's power from Home Assistant, row 2 krem's grid from Deye; values `OK` / `ALARM`.
@@ -68,7 +77,8 @@ the mini app on each source's port.
   and `/api/v1/inverter/sun`: never rename their fields on one side alone (`tests/test_reserve_contracts.py`).
   Changing `<SOURCE>_GROUPS` changes the fingerprint, which silently resets the detector's baseline.
 - `page_payload` (`/api/v1/schedule`, the live push and the reserve's page) carries only what the page or
-  deye-reserve reads; a field with no reader is removed, not kept. No OpenAPI schema or docs are served.
+  deye-reserve reads; a field with no reader is removed, not kept. Its `reserve` is true while what is shown came
+  through the reserve. No OpenAPI schema or docs are served.
 - The server reads deye-reserve's `DEYE_RESERVE_NIGHT_*`, panel and sun-model settings with the defaults of
   `deye_reserve/config.py`. Tests check that the two agree.
 - `requirements.txt`: the GitHub reader greps the pinned `playwright==` and `aiohttp==` lines. `uvicorn[standard]`
