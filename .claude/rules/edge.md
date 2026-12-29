@@ -44,6 +44,7 @@ page. Home claims a source back before its next detection, so nothing is sent tw
 
 ## What it did: D1 `dtek-edge` (SELECT only)
 - `runs`: one row per read (`ok`, `http`, `mode`, `events`, `queued`, `error`, `colo` = `github:<run id>`).
+  The `error` of a read that failed after 25 s or more also describes the page the browser had then.
 - `home`: the last push per source. Its `body` holds the bot tokens: never select it whole.
 - `edge`: `since` (the reserve has the turn), `read` (its last good read), `power`, `power_from`, `page_at`.
 - `kv`: `reader` (`error` = a dispatch failed), `power_check`, `victron`, `deye`, `grid_day`, `sun`, `vrm_site`,

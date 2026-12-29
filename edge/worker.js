@@ -514,7 +514,7 @@ export class Watcher extends DurableObject {
       iinfo: read.iinfo?.slice(0, 100),
       ms: read.ms,
       fact_changed: 0,
-      error: read.error?.slice(0, 300),
+      error: read.error?.slice(0, 2000),
       colo: `github:${run}`,
     };
     const writes = [];

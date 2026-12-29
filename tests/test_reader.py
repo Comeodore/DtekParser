@@ -1,9 +1,10 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
 
-from app.dtek.client import FetchError, RawData
+from app.dtek.client import FetchError, RawData, SiteDown
 from edge import reader
 
 HOUSE = {"sub_type_reason": ["GPV4.1"], "sub_type": "", "start_date": "", "end_date": "", "type": ""}
@@ -99,7 +100,7 @@ async def test_a_refusal_goes_to_dtek_edge_and_not_to_the_log(edge, capsys):
     edge.replies = [{"next_s": 0, "sources": [ORDER]}, {"next_s": None}]
     await reader.main()
     read = edge.calls[1][0]
-    assert read["ok"] is False and "403" in read["error"]
+    assert read["ok"] is False and read["error"] == "FetchError: HTTP 403 for вул. Прикладна"
     out = capsys.readouterr()
     assert out.out == "kem: not read\n" and out.err == ""
 
@@ -108,3 +109,88 @@ async def test_gives_up_when_dtek_edge_stays_away(edge):
     edge.replies = [500, 500, 500]
     with pytest.raises(SystemExit):
         await reader.main()
+
+
+NOT_READY = SiteDown("TimeoutError: Page.wait_for_function: Timeout 29999ms exceeded.")
+NOT_READY_TEXT = f"SiteDown: {NOT_READY}"
+CHALLENGE = """<html><head><title>Прикладна</title>
+    <script src="/challenge.js"></script></head></html>"""
+
+
+async def hangs():
+    await asyncio.sleep(60)
+
+
+async def breaks():
+    raise RuntimeError("the page is navigating")
+
+
+async def challenge():
+    return CHALLENGE
+
+
+async def slow_read(monkeypatch, content, outcome, look_timeout=0.05):
+    monkeypatch.setattr(reader, "LOOK_AFTER_S", 0.01)
+    monkeypatch.setattr(reader, "LOOK_TIMEOUT_S", look_timeout)
+    pool = reader.WatchedPool()
+    pool.answers.append("500 /an-earlier-read no x-iinfo")
+
+    async def title():
+        return "Прикладна"
+
+    def frame(path, parent):
+        return SimpleNamespace(url=f"https://www.dtek-kem.example{path}", parent_frame=parent)
+
+    class Site:
+        async def fetch(self):
+            main = frame("/ua/shutdowns", None)
+            inner = frame("/_Incapsula_Resource?SWUDNSAI=31&xinfo=" + "9" * 500, main)
+            pool._opened(SimpleNamespace(url=main.url, title=title, content=content, frames=[main, inner]))
+            for status, of, headers in (403, main, {"x-iinfo": "1-2-3"}), (200, inner, {}), (200, main, {}):
+                pool._note(SimpleNamespace(url=of.url, status=status, headers=headers, frame=of,
+                                           request=SimpleNamespace(resource_type="document")))
+            await asyncio.sleep(0.2)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+    return await asyncio.wait_for(reader.read(pool, {"kem": Site()}, ORDER), 5)
+
+
+async def test_a_page_that_never_gets_ready_is_described_to_dtek_edge_and_not_in_the_log(monkeypatch, capsys):
+    read = await slow_read(monkeypatch, challenge, NOT_READY)
+    error = read["error"]
+    assert read["ok"] is False and error[:100].rstrip() == NOT_READY_TEXT
+    assert "answers: 403 /ua/shutdowns with x-iinfo, 200 /ua/shutdowns no x-iinfo |" in error
+    assert "page: https://www.dtek-kem.example/ua/shutdowns |" in error
+    assert "frames: https://www.dtek-kem.example/_Incapsula_Resource?SWUDNSAI=31" in error and "9" * 120 not in error
+    assert "title: Прикладна | csrf-token: no |" in error
+    assert error.endswith('<title>Прикладна</title> <script src="/challenge.js"></script></head></html>')
+    out = capsys.readouterr()
+    assert out.out == "kem: not read\n" and out.err == ""
+
+
+async def test_the_description_is_short_and_tells_a_csrf_token(monkeypatch):
+    async def long():
+        return '<meta name="csrf-token" content="x">' + "ї" * 9000
+
+    error = (await slow_read(monkeypatch, long, NOT_READY))["error"]
+    assert "csrf-token: yes" in error and len(error) < 2000
+
+
+@pytest.mark.parametrize("content, why", [(breaks, "RuntimeError"), (hangs, "TimeoutError")])
+async def test_a_page_that_cannot_be_looked_at_leaves_the_error_as_it_was(monkeypatch, content, why):
+    error = (await slow_read(monkeypatch, content, NOT_READY))["error"]
+    assert error[:100].rstrip() == NOT_READY_TEXT
+    assert "SWUDNSAI=31" in error and error.endswith(f"the rest not seen: {why}")
+
+
+async def test_a_look_that_is_not_over_is_not_waited_for(monkeypatch):
+    assert (await slow_read(monkeypatch, hangs, NOT_READY, look_timeout=60))["error"] == NOT_READY_TEXT
+
+
+@pytest.mark.parametrize("content", [challenge, breaks, hangs])
+async def test_a_slow_read_that_succeeds_is_unchanged(monkeypatch, content):
+    read = await slow_read(monkeypatch, content, RAW, look_timeout=60)
+    assert "error" not in read and read["ok"] is True
+    assert {key: read[key] for key in ("house", "house_ts", "fact", "names")} == reader.house_read(RAW, "7")
