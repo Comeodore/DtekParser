@@ -26,6 +26,8 @@ the mini app on each source's port.
 - `dtek/client.py`: one shared Chromium, one context per site, seeded with `data/state-<source>.json`. It takes
   the cookies and the CSRF token from the shutdowns page, parks the tab on robots.txt and calls `getHomeNum` with
   fetch(). A relaunch leaves the other source's page in the old browser, which closes with its last context.
+- `channel.py` reads DTEK's Telegram channel every 5 min, apart from the collectors, and tells of emergency shutdowns
+  in Kyiv. `engine/emergency.py` holds the rules. On only for a source with `<SOURCE>_DISTRICT` (kem).
 - `edge.py` hands over with the reserve. `brain.py` never runs here: it is the reserve's `dtek-brain`.
 - `power/verdict.py`: real power against DTEK, for the page's headline. `power/state.py`: the transition rule.
 - `inverter/`: `deye.py` times its polls to the logger's ~72 s upload, `grid_day.py` splits grid use into night and
@@ -56,12 +58,17 @@ the mini app on each source's port.
   older than the held one is not taken, and the held one is dropped after 6 h, so that no wrong stamp stays.
 - The schema is `SCHEMA_SQL`, run at every start: idempotent DDL only. One instance per `DB_SCHEMA` (advisory
   lock: a second one waits 120 s, then exits).
+- The channel's state is the baseline of the row `<source>:emergency` in `dtek_source_state`, committed with its
+  messages. It has no claim that an emergency still lasts: DTEK often never announces the end. So the house's first
+  read, a change of the district and a post over 12 h old tell nothing.
+- The rules of `engine/emergency.py` are fitted to real posts: add the post that broke one to
+  `tests/fixtures/dtek_channel.json`, never an invented one. The district is a part of the address: no logs of it.
 - `power_events` row 1 is kem's power from Home Assistant, row 2 krem's grid from Deye; values `OK` / `ALARM`.
 - A Telegram send whose answer timed out counts as sent (`unconfirmed:`) and is never retried. Unsent DTEK news
   expires after 15 min (the reserve covers the gap), power messages after 6 h.
-- The heartbeat and `/api/v1/health` go only by `Service.failing`: DTEK data over 3 min old (unless the site is
-  only timing out), Home Assistant disconnected, or the outbox not cycling. Trouble with Deye, energy.win,
-  deye-reserve or the reserve goes to `/metrics` only and must never pause the heartbeat.
+- The heartbeat and `/api/v1/health` go only by `Service.failing`: DTEK data over 3 min old (unless the site is only
+  timing out), Home Assistant disconnected, or the outbox not cycling. Trouble with Deye, energy.win, deye-reserve,
+  the reserve or the Telegram channel (not read for 3 h) goes to `/metrics` only and must never pause the heartbeat.
 - `dtek-brain` bundles every module `app/brain.py` imports, directly or not. They must import only the standard
   library at load time (hence the lazy aiohttp import in `sun.py`, and energy settings outside `config.py`). The
   baseline format (`BASELINE_VERSION`) and the message texts are shared with the reserve.
@@ -85,7 +92,8 @@ the mini app on each source's port.
   page that line alone. The other is journaled by `dtek/lines.py`; emptying `KREM_GROUPS` stops
   `data/lines-krem.jsonl`.
 - From home the page gets everything by push: whatever it shows must reach `Service.on_change`.
-- Home reads DTEK's own site only: no third-party schedule sources. (What the reserve reads: `edge.md`.)
+- Home reads DTEK's own site and Telegram channel only: no third-party schedule sources. (What the reserve reads:
+  `edge.md`.)
 - `/api/v1/reserve/table` and `webapp_auth.py` stay though no page calls them: they are for the TOU table still
   to be designed for krem's page.
 

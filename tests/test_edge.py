@@ -39,6 +39,7 @@ class FakeEdge(Edge):
         self.power_left = {}
         self.grid_day = {}
         self.read = None
+        self.emergency = None
         self.troubles_there = []
 
     async def _post(self, source, action, body):
@@ -50,6 +51,8 @@ class FakeEdge(Edge):
         if action == "claim":
             baseline, self.reserve = self.reserve, None
             return {"baseline": baseline, "grid_day": self.grid_day.get(source)}
+        if body.get("ask") and self.emergency is not None:
+            return {"ok": True, "emergency": self.emergency}
         if body.get("alive") and self.read is not None:
             return {"ok": True, "read": self.read}
         return {"ok": True, "troubles": self.troubles_there}

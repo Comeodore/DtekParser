@@ -49,6 +49,14 @@ def warm_up() -> None:
                           "global_tilted_irradiance_icon_seamless": [100.0] * 48}, "pv_per_gti": 4.0}
         json.dumps(brain.page(dict(request, lang=lang, read_at=request["now"], deye=deye, inverter=inverter,
                                    grid_day={"day": "2026-10-01", "marks": {"7": 1.0}}, sun=sun)))
+        told = {"version": 1, "district": "Darnytskyi", "read_at": request["now"] - 300_000, "posts": {"1": None}, "on": None}
+        for text in ("Київ: застосовані екстрені відключення<br/>Графіки не діють.",
+                     "Київ: в частині Дарницького району діють екстрені відключення.",
+                     "Київ: повертаємось до графіків, екстрені відключення скасовано"):
+            posts = [[1, request["now"] - 600_000, "Київ"], [2, request["now"] - 60_000, text]]
+            told = brain.emergency(dict(request, lang=lang, read_at=request["now"], posts=posts, state=told))["state"]
+            told["posts"].pop("2")
+        json.dumps(told)
         state = {"on": True, "since": request["now"] - 7200_000}
         for on in (False, True):
             observed = {"on": on, "at": request["now"], "battery": "80%"}
@@ -71,6 +79,9 @@ class Default(WorkerEntrypoint):
 
     async def power(self, request):
         return json.dumps(brain.power(json.loads(request)), ensure_ascii=False)
+
+    async def emergency(self, request):
+        return json.dumps(brain.emergency(json.loads(request)), ensure_ascii=False)
 
     async def page(self, request):
         return json.dumps(brain.page(json.loads(request)), ensure_ascii=False)

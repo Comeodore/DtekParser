@@ -105,6 +105,10 @@ const COPY_FRESH_MS = 3 * 3600 * 1000;
 // Half a minute short of the interval: the cron does not come to the second.
 const READ_EVERY_MS = INTERVAL_MIN * 60 * 1000 - 30 * 1000;
 const NOTICE_MS = 4 * 3600 * 1000;
+// DTEK's Telegram channel in its public web preview.
+const CHANNEL_URL = "https://t.me/s/dtek_ua";
+const CHANNEL_TIMEOUT_MS = 10 * 1000;
+const EMERGENCY = "emergency_";
 const CHECK_EVERY_H = 6;
 const CHECK_MINUTE = 17;
 const POWER_CHECK_FAILS = 2;
@@ -267,6 +271,36 @@ export function readCopy(text, groups) {
   };
 }
 
+// [id, ms, text as HTML] of each post of the channel's page. As `cut` in app/engine/emergency.py: change both together.
+export function readChannel(page) {
+  const posts = [];
+  for (const part of page.split('data-post="').slice(1)) {
+    const id = parseInt(part.slice(part.indexOf("/") + 1, part.indexOf('"')), 10);
+    const time = part.indexOf('datetime="') + 10;
+    const at = Date.parse(part.slice(time, part.indexOf('"', time)));
+    if (!id || !at) continue;
+    const start = part.indexOf('js-message_text"');
+    posts.push([id, at, start < 0 ? "" : part.slice(part.indexOf(">", start) + 1, part.indexOf("</div>", start))]);
+  }
+  if (!posts.some(([, , text]) => text)) throw new Error("no post on the page");
+  return posts;
+}
+
+const downloadChannel = () =>
+  within(CHANNEL_TIMEOUT_MS, async (signal) => {
+    const response = await fetch(CHANNEL_URL, { signal });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return readChannel(await response.text());
+  });
+
+// Home reads the channel itself for as long as it is alive, whether DTEK's site answers it or not: as with the power,
+// any sign of life keeps the reserve off it. Without a state in home's pushes the reserve knows no district to tell for.
+const channelWanted = (env, home, now) =>
+  Boolean(modeOf(env) !== "off" && home?.body?.emergency && home.alive_at && now - home.alive_at >= LEASE_MS);
+
 // DTEK's "DD.MM.YYYY HH:MM" as a number, only to compare with another; 0 for anything else.
 export function stamp(text) {
   const [, day, month, year, time] = /^(\d\d)\.(\d\d)\.(\d{4}) (\d\d:\d\d)$/.exec(text) || [];
@@ -339,6 +373,24 @@ const asAnswered = (read, homeAt, now) => ({
   names: read.names,
   read_at: read.read_at,
 });
+
+// Where dtek-brain takes the house's schedule and notice from for a message.
+function contextOf(push, home, edge, now) {
+  const read = json(edge.read);
+  const baseline = standing(push.baseline, home?.at, now);
+  return read && (!baseline || !home.at || read.read_at >= home.at)
+    ? { ...asAnswered(read, home?.at, now), baseline }
+    : baseline
+      ? { baseline, read_at: home.at }
+      : {};
+}
+
+function insertRun(env, row) {
+  const columns = Object.keys(row);
+  return env.DB.prepare(`INSERT INTO runs (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).bind(
+    ...columns.map((c) => row[c] ?? null),
+  );
+}
 
 export class Watcher extends DurableObject {
   constructor(ctx, env) {
@@ -572,15 +624,61 @@ export class Watcher extends DurableObject {
     }
     row.ms = Date.now() - now;
     const taken = writes.length > 0;
-    const columns = Object.keys(row);
-    writes.push(
-      this.env.DB.prepare(`INSERT INTO runs (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).bind(
-        ...columns.map((c) => row[c] ?? null),
-      ),
-    );
+    writes.push(insertRun(this.env, row));
     await this.env.DB.batch(writes);
     await this.wakeToSend();
     if (taken && this.ctx.getWebSockets().length) await this.tell(source);
+  }
+
+  // Beside `read`, in a run of its own: neither waits for the other, fails with it or takes its CPU.
+  async channel(source) {
+    const now = Date.now();
+    const row = { at: now, source: "channel", interval: INTERVAL_MIN, ok: 0, refreshed: 0, fact_changed: 0 };
+    const writes = [];
+    try {
+      const posts = await downloadChannel();
+      const { home, edge } = await rowsFor(this.env, source);
+      // Home may have come back meanwhile.
+      if (!channelWanted(this.env, home, now)) return;
+      const push = home.body;
+      const own = await this.ctx.storage.get("emergency");
+      const mine = own?.state.read_at > push.emergency.read_at ? own : null;
+      const input = JSON.stringify(posts);
+      Object.assign(row, { mode: "reserve", home_age: Math.round((now - home.alive_at) / 1000), queued: 0 });
+      let state = mine && mine.input === input ? { ...mine.state, read_at: now } : null;
+      const items = [];
+      if (!state) {
+        const reply = JSON.parse(
+          await this.env.BRAIN.emergency(
+            JSON.stringify({
+              source,
+              now,
+              lang: push.lang || "uk",
+              groups: push.groups || [],
+              ...contextOf(push, home, edge, now),
+              state: mine?.state || push.emergency,
+              posts,
+            }),
+          ),
+        );
+        state = reply.state;
+        for (const text of reply.texts) {
+          for (const chat of push.chat_ids || []) items.push({ chat: String(chat), text, expires: now + MESSAGE_TTL_MIN * 60 * 1000, attempts: 0 });
+        }
+        Object.assign(row, { fact_changed: 1, queued: items.length, texts: reply.texts.length ? JSON.stringify(reply.texts) : null });
+      }
+      // Nothing but the storage is awaited from here to `put`, so nothing else of this object comes in between.
+      const outbox = (await this.ctx.storage.get("outbox")) || [];
+      await this.ctx.storage.put({ source, emergency: { state, input }, outbox: [...outbox, ...items] });
+      writes.push(putKv(this.env, EMERGENCY + source, state, now));
+      row.ok = 1;
+    } catch (e) {
+      row.error = String(e.message || e).slice(0, 300);
+      console.warn(`${source}: channel: ${row.error}`);
+    }
+    row.ms = Date.now() - now;
+    await this.env.DB.batch([...writes, insertRun(this.env, row)]);
+    await this.wakeToSend();
   }
 
   async turn(source, read) {
@@ -980,11 +1078,24 @@ async function checkPower(env, now, homes, kv) {
   await env.DB.batch(writes);
 }
 
+async function checkChannel(env, now, kv) {
+  let found = null;
+  try {
+    await downloadChannel();
+  } catch (e) {
+    const before = kv.channel_check;
+    found = { since: now, error: String(e.message || e).slice(0, 100), ...before, fails: (before?.fails || 0) + 1 };
+    console.warn(`channel check failed (${found.fails}): ${e}`);
+  }
+  await putKv(env, "channel_check", found, now).run();
+}
+
 // The first error since then: a text that changes would be a new alert each time.
-async function troublesOf(env, source, now) {
-  const [good, check] = await env.DB.batch([
+async function troublesOf(env, source, push, now) {
+  const [good, check, channel_check] = await env.DB.batch([
     lastGood(env, source),
     env.DB.prepare("SELECT value FROM kv WHERE name = 'power_check'"),
+    env.DB.prepare("SELECT value FROM kv WHERE name = 'channel_check'"),
   ]);
   const power_check = json(check.results[0]?.value);
   const found = [];
@@ -996,6 +1107,8 @@ async function troublesOf(env, source, now) {
   }
   const power = power_check?.[source];
   if (power?.fails >= POWER_CHECK_FAILS) found.push({ what: "power", since: power.since, error: power.error });
+  const channel = push.emergency && json(channel_check.results[0]?.value);
+  if (channel?.fails >= POWER_CHECK_FAILS) found.push({ what: "channel", since: channel.since, error: channel.error });
   return found;
 }
 
@@ -1019,14 +1132,7 @@ async function judgePower(env, source, home, edge, observed, now, writes) {
     console.warn(`${source}: power first seen ${observed.on ? "on" : "off"} at ${iso(observed.at)}`);
     return keep({ on: observed.on, since: Math.min(observed.at, now), first: true });
   }
-  const read = json(edge.read);
-  const baseline = standing(push.baseline, home?.at, now);
-  const context =
-    read && (!baseline || !home.at || read.read_at >= home.at)
-      ? { ...asAnswered(read, home?.at, now), baseline }
-      : baseline
-        ? { baseline, read_at: home.at }
-        : {};
+  const context = contextOf(push, home, edge, now);
   const reply = JSON.parse(
     await env.BRAIN.power(JSON.stringify({ source, now, lang: push.lang || "uk", groups: push.groups || [], ...context, state, observed })),
   );
@@ -1168,7 +1274,7 @@ async function pageData(request, env, source) {
 }
 
 // As _extras in app/edge.py.
-const ALIVE_KEYS = ["power", "victron", "deye_items", "inverter"];
+const ALIVE_KEYS = ["power", "victron", "deye_items", "inverter", "emergency"];
 
 async function homePush(env, source, body, now) {
   if (body.alive) {
@@ -1182,6 +1288,10 @@ async function homePush(env, source, body, now) {
           `alive_at = excluded.alive_at${keys.length ? `, body = json_set(coalesce(home.body, '{}'), ${sets})` : ""}`,
       ).bind(source, now, keys.length ? JSON.stringify(kept) : null, ...values),
     ];
+    if (body.ask === "emergency") {
+      const [, left] = await env.DB.batch([...writes, env.DB.prepare("SELECT value FROM kv WHERE name = ?").bind(EMERGENCY + source)]);
+      return { ok: true, emergency: json(left.results[0]?.value) };
+    }
     if (typeof body.known !== "number") {
       await env.DB.batch(writes);
       return { ok: true };
@@ -1199,7 +1309,7 @@ async function homePush(env, source, body, now) {
     "INSERT INTO home (source, at, alive_at, body) VALUES (?, ?, ?, ?) ON CONFLICT (source) DO UPDATE SET " +
       "at = excluded.at, alive_at = excluded.alive_at, body = excluded.body",
   ).bind(source, now, now, JSON.stringify(body)).run();
-  return { ok: true, troubles: await troublesOf(env, source, now) };
+  return { ok: true, troubles: await troublesOf(env, source, body, now) };
 }
 
 async function claimedMarks(env, source) {
@@ -1269,15 +1379,17 @@ export default {
       return now - last >= READ_EVERY_MS || (last < lease && lease <= now);
     });
     // Beside the rest, which must not wait for the copy's timeouts.
-    const reading = Promise.all(
-      due.map(async (source) => {
-        try {
-          await watcher(env, source).read(source);
-        } catch (e) {
-          console.error(`${source}: read: ${e}`);
-        }
-      }),
-    );
+    const ask = async (source, what) => {
+      try {
+        await watcher(env, source)[what](source);
+      } catch (e) {
+        console.error(`${source}: ${what}: ${e}`);
+      }
+    };
+    const reading = Promise.all([
+      ...due.map((source) => ask(source, "read")),
+      ...due.filter((source) => channelWanted(env, homes[source], now)).map((source) => ask(source, "channel")),
+    ]);
     if (env.PAUSED !== "1") {
       const hourly = minute && Object.keys(kv.power_check || {}).length > 0;
       const alive = WATCHED.every((source) => homes[source]?.alive_at && now - homes[source].alive_at < LEASE_MS);
@@ -1286,6 +1398,12 @@ export default {
         if ((check || hourly) && alive) await checkPower(env, now, homes, kv);
       } catch (e) {
         console.error(`power check: ${e}`);
+      }
+      try {
+        const told = WATCHED.some((source) => homes[source]?.body?.emergency && now - homes[source].alive_at < LEASE_MS);
+        if (told && (check || (minute && kv.channel_check))) await checkChannel(env, now, kv);
+      } catch (e) {
+        console.error(`channel check: ${e}`);
       }
       try {
         if (minute) await readSun(env, now, homes, kv);

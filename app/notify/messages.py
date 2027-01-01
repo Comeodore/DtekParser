@@ -6,6 +6,7 @@ from html import escape
 from typing import Iterable, Optional
 
 from app.dtek.models import DaySchedule, Line, Outage, OutageKind, Snapshot
+from app.engine.emergency import LEFT, RIGHT, News
 from app.engine.events import OutageChange, OutageEvent, ScheduleChange, ScheduleEvent
 from app.engine.periods import (
     Period, continues_into, current_period, next_period, outage_periods, upcoming_periods,
@@ -49,6 +50,11 @@ TEXT = {
         "at": "",
         "unscheduled": "⚠️ Unscheduled outage",
         "dtek": "DTEK",
+        "emergency_city": "Emergency shutdowns in Kyiv",
+        "emergency_parts": "Emergency shutdowns in parts of Kyiv",
+        "emergency_over": "Emergency shutdowns in Kyiv are over",
+        "schedules_suspended": "⚠️ DTEK has suspended the hourly schedules",
+        "latest_schedule": "Latest schedule",
     },
     "uk": {
         "today_published": "Графік на сьогодні опубліковано",
@@ -83,7 +89,20 @@ TEXT = {
         "at": "о ",
         "unscheduled": "⚠️ Поза графіком",
         "dtek": "ДТЕК",
+        "emergency_city": "Екстрені відключення в Києві",
+        "emergency_parts": "Екстрені відключення в частині Києва",
+        "emergency_over": "Екстрені відключення в Києві скасовано",
+        "schedules_suspended": "⚠️ ДТЕК призупинив графіки погодинних відключень",
+        "latest_schedule": "Останній графік",
     },
+}
+
+# In English a part's name is its key.
+PLACES_UK = {
+    "Darnytskyi": "Дарницький", "Desnianskyi": "Деснянський", "Dniprovskyi": "Дніпровський",
+    "Holosiivskyi": "Голосіївський", "Obolonskyi": "Оболонський", "Pecherskyi": "Печерський",
+    "Podilskyi": "Подільський", "Shevchenkivskyi": "Шевченківський", "Solomianskyi": "Солом'янський",
+    "Sviatoshynskyi": "Святошинський", RIGHT: "правий берег", LEFT: "лівий берег",
 }
 
 OUTAGE_ICONS = {OutageKind.EMERGENCY: "🚨", OutageKind.PLANNED: "🛠", OutageKind.OTHER: "⚡"}
@@ -352,10 +371,51 @@ def render_power(transition: PowerTransition, snapshot: Optional[Snapshot], now:
         text += "\n\n" + _t(lang, "scheduled_end").format(at=at)
     else:
         text += f"\n\n{_t(lang, 'unscheduled')}"
+    return text + _notice_row(snapshot, now, lang)
+
+
+def _notice_row(snapshot: Optional[Snapshot], now: datetime, lang: str) -> str:
     outage = snapshot.outage if snapshot else None
-    if outage is not None:
-        detail = escape(outage.reason) if outage.reason else _t(lang, outage.kind.value)
-        if outage.end:
-            detail += f", {_t(lang, 'until')} {_moment(outage.end, now, lang)}"
-        text += f"\n{OUTAGE_ICONS[outage.kind]} {_t(lang, 'dtek')}: {detail}"
-    return text
+    if outage is None:
+        return ""
+    detail = escape(outage.reason) if outage.reason else _t(lang, outage.kind.value)
+    if outage.end:
+        detail += f", {_t(lang, 'until')} {_moment(outage.end, now, lang)}"
+    return f"\n{OUTAGE_ICONS[outage.kind]} {_t(lang, 'dtek')}: {detail}"
+
+
+def latest_schedule_text(snapshot: Optional[Snapshot], now: datetime, lang: str) -> Optional[str]:
+    """The outage going on and those still to come today; with none of them, tomorrow's."""
+    if snapshot is None:
+        return None
+    today, tomorrow = (snapshot.day(_today(now) + timedelta(days=n)) for n in (0, 1))
+
+    def spans(day: Optional[DaySchedule], from_minute: int, next_day: Optional[DaySchedule], when: str) -> str:
+        found = []
+        for i, line in enumerate(day.lines if day else ()):
+            periods = [_period_text(lang, p, line, next_day).removeprefix("🔴 ")
+                       for p in upcoming_periods(line.slots, from_minute)]
+            if periods:
+                label = f"{_t(lang, 'line')} {i + 1}: " if len(day.lines) > 1 else ""
+                found.append(label + when + ", ".join(periods))
+        return "; ".join(found)
+
+    return (spans(today, minute_of_day(now), tomorrow, "")
+            or spans(tomorrow, 0, None, _t(lang, "tomorrow_suffix") + " ") or None)
+
+
+def render_emergency(news: News, snapshot: Optional[Snapshot], now: datetime, lang: str) -> str:
+    if news.over:
+        text = f"✅ <b>{_t(lang, 'emergency_over')}</b>"
+        upcoming = next_outage_text(snapshot, now, lang)
+        if upcoming:
+            text += f"\n📅 {_t(lang, 'next_outage')}: <b>{upcoming}</b>"
+        return text + _notice_row(snapshot, now, lang)
+
+    if news.places:
+        names = ", ".join(PLACES_UK[place] if lang == "uk" else place for place in news.places)
+        text = f"🏙 <b>{_t(lang, 'emergency_parts')}</b>\n📍 {names}"
+    else:
+        text = f"🏙 <b>{_t(lang, 'emergency_city')}</b>\n{_t(lang, 'schedules_suspended')}"
+    latest = latest_schedule_text(snapshot, now, lang)
+    return text + (f"\n📅 {_t(lang, 'latest_schedule')}: <b>{latest}</b>" if latest else "")

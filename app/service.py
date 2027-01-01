@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable, Optional
 
+from app.channel import ChannelMonitor
 from app.collector import SourceCollector, error_kind
 from app.config import Settings
 from app.dtek.client import BrowserPool, DtekSite
@@ -78,6 +79,12 @@ class Service:
                 on_change=lambda name=cfg.name: self.on_change(name),
             )
 
+        self.channels = {
+            cfg.name: ChannelMonitor(cfg, self.store, self.router, edge=self.edge, on_messages=self.outbox.wake,
+                                     snapshot=lambda collector=self.collectors[cfg.name]: collector.shown()[0])
+            for cfg in settings.sources if cfg.district is not None
+        }
+
         self.power: Optional[PowerMonitor] = None
         self.energy: Optional[EnergyFeed] = None
         if energy is not None and settings.power is not None:
@@ -126,6 +133,8 @@ class Service:
             body["victron"] = self.power.reserve_victron(now_kyiv())
         if self.inverter is not None:
             body["deye_items"] = self.inverter.reserve_items(source)
+        if source in self.channels:
+            body["emergency"] = self.channels[source].state
         return {k: v for k, v in body.items() if v is not None}
 
     def take_grid_marks(self, source: str, marks: dict) -> None:
@@ -166,6 +175,8 @@ class Service:
                                             energy_slot=POWER_SLOT if self.energy is not None else None)
         for collector in self.collectors.values():
             await collector.restore()
+        for channel in self.channels.values():
+            await channel.restore()
         if self.power is not None:
             await self.power.restore()
         if self.inverter is not None:
@@ -174,6 +185,8 @@ class Service:
         self._spawn("outbox", self.outbox.run)
         for collector in self.collectors.values():
             self._spawn(f"collector[{collector.name}]", collector.run)
+        for name, channel in self.channels.items():
+            self._spawn(f"channel[{name}]", channel.run)
         if self.power is not None:
             self._spawn("power", self.power.run)
         if self.inverter is not None:
@@ -187,7 +200,8 @@ class Service:
             self._spawn("instance-lock", self._watch_lock)
         inverter = f"deye→{self.inverter.source}" if self.inverter else "off"
         logger.info(f"Service started: sources={list(self.collectors)}, power={'on' if self.power else 'off'}, "
-                    f"inverter={inverter}, reserve={self.reserve.url or 'off'}, "
+                    f"inverter={inverter}, channel={'on' if self.channels else 'off'}, "
+                    f"reserve={self.reserve.url or 'off'}, "
                     f"edge={self.edge.url if self.edge else 'off'}, energy={'on' if self.energy else 'off'}, "
                     f"dry_run={self.settings.dry_run}")
 
@@ -217,6 +231,7 @@ class Service:
             if now - at > self.INVERTER_SILENT:
                 found.append(("inverter", f"no reading of {self.inverter.source}'s since "
                                           f"{at.astimezone(KYIV_TZ):%d.%m %H:%M}", ""))
+        found += [("channel", what, "") for channel in self.channels.values() if (what := channel.trouble(now))]
         found += [("deye-reserve", what, "") for what in await self.reserve.collecting()]
         return found
 

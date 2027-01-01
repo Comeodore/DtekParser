@@ -15,10 +15,10 @@ come for 5 min. Same chats, bots and wording as home. While home does not answer
 page. Home claims a source back before its next detection, so nothing is sent twice.
 
 ## Pieces
-- `dtek-edge` (`edge/worker.js`, with `app/static/page.html` as a Text module): a cron every minute. While home
-  is alive it reads D1, and at :17 UTC it may have the schedule read as a check, read VRM and Deye
-  (`power_check`) and refresh the sun forecast. The routes `schedule.comeodore.services/kem` and `/krem` carry
-  the page only; home's endpoints are on workers.dev.
+- `dtek-edge` (`edge/worker.js`, with `app/static/page.html` as a Text module): a cron every minute. While home is
+  alive it reads D1, and at :17 UTC it may have the schedule read as a check, read VRM and Deye (`power_check`), read
+  the channel (`channel_check`, no Durable Object) and refresh the sun forecast. The routes
+  `schedule.comeodore.services/kem` and `/krem` carry the page only; home's endpoints are on workers.dev.
 - `Watcher` Durable Object, one per source: the schedule's reads, the reserve's turn and baseline, the outbox, and
   the open stand-in page sockets (hibernating). Its namespace is named `dtek-watch-test_Watcher`: it is the live one.
 - `dtek-brain` (Python worker, service binding `BRAIN`): runs `app/brain.py` and every app module it imports,
@@ -32,6 +32,11 @@ page. Home claims a source back before its next detection, so nothing is sent tw
 - In emergencies DTEK's page has no schedule: then the copy's `status.ok` is false (the last schedule stays in it),
   and what DTEK's address search gave is in `hidden/dtek-<source>.json`, asked at most hourly (404 until the first
   time). The reserve takes `lookup.fact` from there when `foundAt` is under 3 h old.
+- DTEK's Telegram channel (`t.me/s/dtek_ua`, emergency shutdowns in Kyiv): `Watcher.channel` reads it beside
+  `Watcher.read`, each in a run of its own, for a source whose pushes carry an `emergency` state (kem). It goes by
+  any sign of life, as the power does: while only DTEK's site fails at home, home still reads the channel.
+- The channel's state goes with each push and `alive`, and the later `read_at` wins. Home takes it back from kv
+  `emergency_<source>` by an `alive` with `ask`, not by `/claim`, which would also take the baseline.
 - Home's side is `app/edge.py`: a push after each good cycle, `alive` after a failed one, the claim back.
 
 ## Deploy and check
@@ -48,9 +53,12 @@ page. Home claims a source back before its next detection, so nothing is sent tw
 - `runs`: one row per read (`ok`, `http`, `mode`, `events`, `queued`, `error`; `colo` is the file it came from,
   `outages-data` or `outages-data/hidden`). `http` 304 is an unchanged file, a good read; `mode` `older` a schedule
   older than one already known, a good read that is not taken. `groups`, `outage` and `notice` are what home knew.
-- `home`: the last push per source. Its `body` holds the bot tokens: never select it whole.
+  The channel's reads have `source` `channel`; `fact_changed` there means that `dtek-brain` was asked.
+- `home`: the last push per source. Its `body` holds the bot tokens, and like `emergency_kem` in `kv` the house's
+  district, a part of the address: select neither whole.
 - `edge`: `since` (the reserve has the turn), `read` (the last read it took), `power`, `power_from`, `page_at`.
-- `kv`: `power_check`, `victron`, `deye`, `grid_day`, `sun`, `vrm_site`, `open_<source>`. `deye_token` is a secret.
+- `kv`: `power_check`, `channel_check`, `emergency_<source>`, `victron`, `deye`, `grid_day`, `sun`, `vrm_site`,
+  `open_<source>`. `deye_token` is a secret.
 - What the reserve could not do comes back to home as `troubles` and shows as `/metrics` check `reserve`.
 
 ## Invariants
@@ -59,8 +67,8 @@ page. Home claims a source back before its next detection, so nothing is sent tw
   Object while home is alive: no DO call from the push or cron path, no timer left running (`within`, never
   `AbortSignal.timeout`). The only exceptions are a page served from here and the check reads.
 - 10 ms of CPU per invocation: the copy's file is asked for by its ETag and `fact` is cut out of the text by native
-  calls (`readCopy`), a read goes to `dtek-brain` only when it changed, page data is held 20 s, and messages go 3 per
-  alarm.
+  calls (`readCopy`), so are the channel's posts (`readChannel`; views change all the time), a read goes to
+  `dtek-brain` only when it changed, page data is held 20 s, and messages go 3 per alarm.
 - Never backwards: a copy whose stamp is older than that of home's last push or of the reserve's last taken read
   reaches neither the news nor the page.
 - The copy knows nothing of a single house. The house's groups and notice are those home last pushed, or those of the
@@ -80,10 +88,13 @@ page. Home claims a source back before its next detection, so nothing is sent tw
   the Watchers every 5 min, so short trials only.
 - Kept in step by hand between the worker and home: the 5-min lease against home's 3-min claim (a test checks
   it), the TTLs (news 15 min, power 6 h), the minimum grid voltage, the tariff hours, the Deye token's holder
-  (`DEYE_HOLDER` against `DEYE_BATTERIES_SOURCE`), the workers.dev URL (`page.html`, `.env`).
+  (`DEYE_HOLDER` against `DEYE_BATTERIES_SOURCE`), the workers.dev URL (`page.html`, `.env`), `readChannel` against
+  `cut` in `app/engine/emergency.py` (a test checks it).
 - Secrets that exist only in Cloudflare: `VRM_TOKEN` and `DEYE_DEVICE_SN` (krem's inverter serial; home finds the
   inverter by `DEYE_STATION_ID`). `EDGE_KEY`, the Deye credentials and `DEYE_BATTERIES` are copies of `.env` values:
   change both sides together. A Deye secret that is missing or malformed comes back as a power trouble of the house
-  it concerns (kem for `DEYE_BATTERIES`, krem for `DEYE_DEVICE_SN`), naming the secret. The reserve holds no address.
+  it concerns (kem for `DEYE_BATTERIES`, krem for `DEYE_DEVICE_SN`), naming the secret.
+  The reserve reads no address: `KEM_STREET`, `KEM_BUILDING`, `KREM_SETTLEMENT`, `KREM_STREET`, `KREM_BUILDING` and
+  `GITHUB_TOKEN` are still set as secrets, nothing reads them, and they are removed only when the owner says so.
 - The schedule comes from that copy of DTEK's own data alone, never from YASNO or any other source, and the reserve
   does not try DTEK's site (the owner's decisions).

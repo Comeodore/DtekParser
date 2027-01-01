@@ -7,8 +7,9 @@ from typing import Iterable, Optional
 
 from app.config import Settings, SourceConfig
 from app.dtek.models import Outage, OutageKind, Snapshot
+from app.engine.emergency import News
 from app.engine.events import Event, OutageChange, ScheduleEvent
-from app.notify.messages import render_outage, render_power, render_schedule
+from app.notify.messages import render_emergency, render_outage, render_power, render_schedule
 from app.power.state import PowerTransition
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,10 @@ class Router:
         for text in event_texts(source, events, snapshot, now):
             messages.extend(self._fan_out(source, text, now, EVENT_TTL))
         return messages
+
+    def for_emergency(self, source: SourceConfig, news: News, snapshot: Optional[Snapshot],
+                      now: datetime) -> list[OutgoingMessage]:
+        return self._fan_out(source, render_emergency(news, snapshot, now, source.lang), now, EVENT_TTL)
 
     def for_power(self, transition: PowerTransition, snapshot: Optional[Snapshot],
                   now: datetime) -> list[OutgoingMessage]:

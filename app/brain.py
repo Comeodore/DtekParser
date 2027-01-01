@@ -8,12 +8,13 @@ from typing import Iterable, Optional
 from app.dtek.models import DaySchedule, Snapshot
 from app.dtek.protocol import build_snapshot, parse_fact, parse_house
 from app.engine.detector import Baseline, detect
+from app.engine.emergency import follow
 from app.engine.events import Event, ScheduleEvent
 from app.engine.hold import hold
 from app.inverter.grid_day import GridDay
 from app.inverter.reading import STALE_S, DeyeError, InverterReading, parse_device_latest
 from app.inverter.sun import daily, hourly
-from app.notify.messages import render_days, render_power
+from app.notify.messages import render_days, render_emergency, render_power
 from app.notify.router import event_texts
 from app.page import page_payload
 from app.power.state import PowerState, PowerStatus, next_state
@@ -184,6 +185,14 @@ def power(request: dict) -> dict:
     if transition is not None:
         texts.append(render_power(transition, _context(request), now, request["lang"]))
     return {"state": {"on": state.status is PowerStatus.ON, "since": _ms(state.since)}, "texts": texts}
+
+
+def emergency(request: dict) -> dict:
+    """`state` as home pushed it or this gave it, `posts` as from `cut`."""
+    now = _at(request["now"])
+    state, news = follow(request["state"], request["posts"], now, request["state"]["district"])
+    texts = [render_emergency(news, _context(request), now, request["lang"])] if news is not None else []
+    return {"state": state, "texts": texts}
 
 
 def process(request: dict) -> dict:

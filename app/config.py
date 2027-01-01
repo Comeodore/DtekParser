@@ -5,6 +5,7 @@ import os
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
+from app.engine.emergency import DISTRICTS
 from app.inverter.sun import SunConfig
 
 DEFAULT_URLS = {
@@ -31,6 +32,7 @@ class SourceConfig:
     chat_ids: tuple[str, ...]
     notify_outages: bool
     groups: tuple[str, ...] = ()
+    district: Optional[str] = None      # of Kyiv: with it the chats are told of emergency shutdowns
 
     @property
     def fingerprint(self) -> str:
@@ -155,6 +157,14 @@ def _batteries(env: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
+def _district(env: Mapping[str, str], key: str) -> Optional[str]:
+    """A wrong value is not repeated in the error: it may be a part of the address."""
+    district = _get(env, key)
+    if district is not None and district not in DISTRICTS:
+        raise ConfigError(f"{key} must be one of {', '.join(DISTRICTS)}")
+    return district
+
+
 def _source(env: Mapping[str, str], name: str) -> SourceConfig:
     p = name.upper() + "_"
     lang = _get(env, p + "LANG", "uk")
@@ -175,6 +185,7 @@ def _source(env: Mapping[str, str], name: str) -> SourceConfig:
         chat_ids=_chat_ids(env, p + "CHAT_IDS"),
         notify_outages=_bool(env, p + "NOTIFY_OUTAGES", True),
         groups=_chat_ids(env, p + "GROUPS"),
+        district=_district(env, p + "DISTRICT"),
     )
 
 

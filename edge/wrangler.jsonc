@@ -1,7 +1,8 @@
 // A record of dtek-edge's settings, changed by hand in the Cloudflare API or dashboard; nothing applies this file.
 // The Watcher's Durable Object namespace is named dtek-watch-test_Watcher: it is the live one.
 // Secrets: EDGE_KEY DEYE_APP_ID DEYE_APP_SECRET DEYE_EMAIL DEYE_PASSWORD_SHA256 DEYE_BATTERIES DEYE_DEVICE_SN
-// VRM_TOKEN.
+// VRM_TOKEN. Still set, read by nothing, removed only when the owner says so: GITHUB_TOKEN KEM_STREET KEM_BUILDING
+// KREM_SETTLEMENT KREM_STREET KREM_BUILDING.
 // dtek-brain: compatibility_date 2026-10-01, compatibility_flags python_workers and disable_python_external_sdk,
 // no bindings, no workers.dev.
 {

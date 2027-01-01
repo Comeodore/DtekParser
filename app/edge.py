@@ -39,6 +39,7 @@ class Edge:
         self._session: Optional[aiohttp.ClientSession] = None
         self._pushed: dict[str, datetime] = {}
         self._heard: dict[str, datetime] = {}
+        self._lapsed: set[str] = set()
         self._errors: dict[str, str] = {}
         self._troubles: dict[str, list[dict]] = {}
         self.deye: Callable[[str], Optional[dict]] = lambda source: None
@@ -65,9 +66,31 @@ class Edge:
         for source, troubles in self._troubles.items():
             for trouble in troubles:
                 since = datetime.fromtimestamp(trouble["since"] / 1000, KYIV_TZ)
-                what = f"{source}'s power" if trouble["what"] == "power" else f"DTEK for {source}"
+                what = {"power": f"{source}'s power", "channel": "DTEK's Telegram channel"}.get(
+                    trouble["what"], f"DTEK for {source}")
                 found.append(("reserve", f"cannot read {what} since {since:%d.%m %H:%M} ({trouble['error']})", ""))
         return found
+
+    def _hear(self, source: str, now: datetime) -> None:
+        if self._silent(source, now):
+            self._lapsed.add(source)
+        self._heard[source] = now
+
+    def _silent(self, source: str, now: datetime) -> bool:
+        last = self._heard.get(source)
+        return last is None or now - last > AWAY_AFTER
+
+    async def emergency_left(self, source: str, now: datetime) -> Optional[dict]:
+        """The reserve's state of the channel, when it may have read it since the last call: it does once it has heard
+        nothing of home for its lease. The call itself is a sign of life, and one that an older reserve takes too."""
+        if source not in self._lapsed and not self._silent(source, now):
+            return None
+        answer = await self._post(source, "home", {"alive": True, "ask": "emergency"})
+        if answer is None:
+            return None
+        self._heard[source] = now
+        self._lapsed.discard(source)
+        return answer.get("emergency")
 
     async def claim(self, source: str) -> Optional[dict]:
         answer = await self._post(source, "claim", {})
@@ -117,7 +140,7 @@ class Edge:
         if answer is not None:
             self._troubles[config.name] = answer.get("troubles") or []
             self._pushed[config.name] = now
-            self._heard[config.name] = now
+            self._hear(config.name, now)
 
     async def alive(self, config: SourceConfig, now: datetime, known: Optional[datetime] = None) -> Optional[dict]:
         last = self._heard.get(config.name)
@@ -129,7 +152,7 @@ class Edge:
         answer = await self._post(config.name, "home", body)
         if answer is None:
             return None
-        self._heard[config.name] = now
+        self._hear(config.name, now)
         return answer.get("read") or None
 
     async def claim_power(self, source: str) -> Optional[PowerState]:
