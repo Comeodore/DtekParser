@@ -1,21 +1,19 @@
-// DTEK's Incapsula refuses every request from Cloudflare's addresses, this Worker's own included.
+// DTEK's Incapsula refuses every foreign address, Cloudflare's included: the schedule is read from a copy (COPY_URL).
 // Workers Free limits are per account and shared with airdanger, whose Durable Object takes most of the day's time;
 // going over stops both until the UTC day turns. So while home is alive nothing may wake or hold a Durable Object,
-// but a page open here and the reader's check reads.
+// but a page open here and the check reads.
 
 import { DurableObject } from "cloudflare:workers";
 import PAGE_HTML from "../app/static/page.html";
 
 const SOURCES = {
   kem: {
-    site: "https://www.dtek-kem.com.ua",
     page: true,
     victron: true,
     power: "victron",
     batteries: true,
   },
   krem: {
-    site: "https://www.dtek-krem.com.ua",
     page: true,
     inverter: true,
     power: "inverter",
@@ -98,24 +96,15 @@ const LAYOUT = 3;
 const LOCATION_HINT = "eeur";
 const TELEGRAM_TIMEOUT_MS = 10 * 1000;
 const KEEP_DAYS = 30;
-// Kept in step by hand with this repo's name and id.
-const GITHUB_API = "https://api.github.com/repos/Comeodore/DtekParser/actions/workflows/dtek-read.yml/dispatches";
-const GITHUB_TIMEOUT_MS = 10 * 1000;
-const READER_ISSUER = "https://token.actions.githubusercontent.com";
-const READER_CLAIMS = {
-  iss: READER_ISSUER,
-  aud: "dtek-edge",
-  repository_id: "1124390949",
-  ref: "refs/heads/main",
-  workflow_ref: "Comeodore/DtekParser/.github/workflows/dtek-read.yml@refs/heads/main",
-};
-const READER_KEYS = { at: 0, byId: new Map() };
-const READER_KEYS_MS = 60 * 1000;
-// A runner is up and calls within a minute.
-const READER_START_MS = 4 * 60 * 1000;
-// A round over both sites with every timeout run out takes under 5 minutes.
-const READER_ROUND_MS = 6 * 60 * 1000;
-const READER_MAX_MS = 2 * 3600 * 1000;
+const COPY = "outages-data";
+// DTEK's own `fact` and `preset` under `raw`; in hidden/, what its address search gave while its page had no schedule.
+const COPY_URL = "https://raw.githubusercontent.com/mrkaktuz/outages-data/data";
+const COPY_TIMEOUT_MS = 10 * 1000;
+// While its collector runs, the notice's `fetchedAt` is renewed every 10-20 min, and hidden/ at most once an hour.
+const COPY_FRESH_MS = 3 * 3600 * 1000;
+// Half a minute short of the interval: the cron does not come to the second.
+const READ_EVERY_MS = INTERVAL_MIN * 60 * 1000 - 30 * 1000;
+const NOTICE_MS = 4 * 3600 * 1000;
 const CHECK_EVERY_H = 6;
 const CHECK_MINUTE = 17;
 const POWER_CHECK_FAILS = 2;
@@ -125,17 +114,9 @@ const READ_LATE_MS = (CHECK_EVERY_H + 1.5) * 3600 * 1000;
 const SUN_EVERY_MS = 6 * 3600 * 1000 - 60 * 1000;
 const SUN_URL = "https://api.open-meteo.com/v1/forecast";
 const SUN_TIMEOUT_MS = 15 * 1000;
-// Short: the next runner usually comes from another address.
-const BACKOFF_MIN = [5, 5, 8, 15];
 
 function modeOf(env) {
   return env.MODE === "live" || env.MODE === "test" ? env.MODE : "off";
-}
-
-function address(env, source) {
-  return source === "kem"
-    ? { city: null, street: env.KEM_STREET, building: env.KEM_BUILDING }
-    : { city: env.KREM_SETTLEMENT, street: env.KREM_STREET, building: env.KREM_BUILDING };
 }
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : "never");
@@ -162,17 +143,26 @@ async function rowsFor(env, source) {
 }
 
 async function allRows(env) {
-  const [homes, edges, kv] = await env.DB.batch([
+  const [homes, edges, kv, ...reads] = await env.DB.batch([
     env.DB.prepare("SELECT source, at, alive_at, body FROM home"),
     env.DB.prepare("SELECT * FROM edge"),
     env.DB.prepare("SELECT name, value FROM kv"),
+    ...WATCHED.map((source) => env.DB.prepare("SELECT MAX(at) AS at FROM runs WHERE source = ?").bind(source)),
   ]);
   return {
     homes: Object.fromEntries(homes.results.map((row) => [row.source, parseHome(row)])),
     edges: Object.fromEntries(edges.results.map((row) => [row.source, row])),
     kv: Object.fromEntries(kv.results.map((row) => [row.name, json(row.value)])),
+    reads: Object.fromEntries(WATCHED.map((source, i) => [source, reads[i].results[0].at])),
   };
 }
+
+// The first read of all while none was good. It goes through every failed read since: not for each minute.
+const lastGood = (env, source) =>
+  env.DB.prepare(
+    "SELECT coalesce((SELECT at FROM runs WHERE source = ?1 AND ok = 1 ORDER BY at DESC LIMIT 1), " +
+      "(SELECT MIN(at) FROM runs WHERE source = ?1)) AS at",
+  ).bind(source);
 
 function setEdge(env, source, fields) {
   const columns = Object.keys(fields);
@@ -193,10 +183,7 @@ const pageWanted = (edge, now) => Boolean(edge?.page_at && now - edge.page_at < 
 // A home never heard from (no row, as in a new D1) is not taken for one away.
 function readsWanted(env, home, edge, now) {
   if (env.PAUSED === "1") return false;
-  if (modeOf(env) === "test" || edge.since) return true;
-  if (home?.at && now - home.at >= LEASE_MS) return true;
-  // Only the tunnel down: the page is built from home's pushed snapshot (pageBody), no read needed.
-  return pageWanted(edge, now) && !home?.body?.snapshot;
+  return modeOf(env) === "test" || Boolean(edge.since) || Boolean(home?.at && now - home.at >= LEASE_MS);
 }
 
 function pushedFresh(home, key, now) {
@@ -246,7 +233,7 @@ async function telegram(token, chat, text) {
 const KYIV_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv" });
 
 // An outage notice gone is reported only once it stays gone for a few reads, so those reads must reach dtek-brain
-// even when nothing else changed.
+// even when nothing else changed. Only MODE=test sees one go so, in home's pushes.
 function confirming(baseline) {
   return (baseline?.clear_streak || 0) > 0;
 }
@@ -256,105 +243,102 @@ function nextSend(outbox, now) {
   return Math.min(...outbox.map((item) => Math.max(item.next || 0, now)));
 }
 
-async function readerClaims(request, now) {
-  const [, head, body, signature] = (request.headers.get("authorization") || "").match(/^Bearer ([\w-]+)\.([\w-]+)\.([\w-]+)$/) || [];
-  if (!head) return null;
+// What a file of the copy says, with the hours of `groups` alone; `fact` is null while it has no schedule.
+// Cut out of the text by native calls only: kem's file is half a megabyte, and both JSON.parse of the whole and a loop
+// over the characters take several times the CPU.
+export function readCopy(text, groups) {
+  const [, ok, code] = /"status":\s*{\s*"ok":\s*(true|false),\s*"code":\s*"(\w+)"/.exec(text) || [];
+  const seen = Date.parse(/"(?:fetchedAt|foundAt)":\s*"([^"]+)"/.exec(text)?.[1]);
+  // In both files `fact` is the last, with two braces after it.
+  const tail = text.slice(text.lastIndexOf('"fact":') + 7);
+  let fact;
   try {
-    const key = await readerKey(json(new TextDecoder().decode(fromBase64url(head)))?.kid, now);
-    const signed = new TextEncoder().encode(`${head}.${body}`);
-    if (!key || !(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, fromBase64url(signature), signed))) return null;
-    const claims = json(new TextDecoder().decode(fromBase64url(body)));
-    const right = Object.entries(READER_CLAIMS).every(([name, value]) => claims[name] === value);
-    return right && claims.exp * 1000 > now ? claims : null;
-  } catch (e) {
-    console.warn(`reader: token not checked: ${e}`);
-    return null;
+    fact = JSON.parse(tail.slice(0, tail.lastIndexOf("}", tail.lastIndexOf("}") - 1)));
+  } catch {
+    throw new Error("fact is not where it was");
   }
+  const days = Object.entries(fact?.data ?? {});
+  const ours = (all) => Object.fromEntries(groups.filter((group) => all?.[group]).map((group) => [group, all[group]]));
+  return {
+    ok: ok && ok === "true",
+    code,
+    seen,
+    fact: days.length ? { ...fact, data: Object.fromEntries(days.map(([day, all]) => [day, ours(all)])) } : null,
+  };
 }
 
-const fromBase64url = (text) =>
-  Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
-
-async function readerKey(id, now) {
-  if (!READER_KEYS.byId.has(id) && now - READER_KEYS.at >= READER_KEYS_MS) {
-    const { keys } = await within(GITHUB_TIMEOUT_MS, async (signal) =>
-      (await fetch(`${READER_ISSUER}/.well-known/jwks`, { signal })).json(),
-    );
-    const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
-    READER_KEYS.byId = new Map(
-      await Promise.all(
-        keys
-          .filter((jwk) => jwk.kty === "RSA")
-          .map(async (jwk) => [jwk.kid, await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"])]),
-      ),
-    );
-    READER_KEYS.at = now;
-  }
-  return READER_KEYS.byId.get(id);
+// DTEK's "DD.MM.YYYY HH:MM" as a number, only to compare with another; 0 for anything else.
+export function stamp(text) {
+  const [, day, month, year, time] = /^(\d\d)\.(\d\d)\.(\d{4}) (\d\d:\d\d)$/.exec(text) || [];
+  return Date.parse(`${year}-${month}-${day}T${time}Z`) || 0;
 }
 
-async function startReader(env, reader, now) {
-  let error = env.GITHUB_TOKEN ? null : "GITHUB_TOKEN is not set";
-  if (!error) {
-    try {
-      const response = await within(GITHUB_TIMEOUT_MS, (signal) =>
-        fetch(GITHUB_API, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${env.GITHUB_TOKEN}`,
-            accept: "application/vnd.github+json",
-            "x-github-api-version": "2022-11-28",
-            "user-agent": "dtek-edge",
-          },
-          body: JSON.stringify({ ref: "main" }),
-          signal,
-        }),
-      );
-      const text = await response.text();
-      if (!response.ok) error = `HTTP ${response.status}: ${text.slice(0, 120)}`;
-    } catch (e) {
-      error = String(e).slice(0, 120);
-    }
-  }
-  if (error) console.error(`reader: not started: ${error}`);
-  await putKv(env, "reader", { ...reader, busy_until: now + READER_START_MS, error }, now).run();
+export function flaw(fact, groups) {
+  if (!stamp(fact.update)) return "fact.update is not a stamp";
+  const short = groups.find((group) => Object.values(fact.data).some((day) => Object.keys(day[group] ?? {}).length !== 24));
+  return short ? `not every hour of ${short} is there` : null;
 }
 
-async function readerCall(env, run, body, now) {
-  const reads = (body.reads || []).filter((read) => WATCHED.includes(read.source));
-  for (const read of reads) await watcher(env, read.source).accept(read.source, read, run);
-  const { homes, edges, kv } = await allRows(env);
-  const wanted = WATCHED.filter((source) => readsWanted(env, homes[source], edges[source] || {}, now));
-  const reader = { run, began: kv.reader?.run === run ? kv.reader.began : now, strikes: kv.reader?.strikes || 0 };
-  let next = null;
-  let busy = 0;
-  if (env.PAUSED === "1") {
-    // Nothing is read.
-  } else if (!reads.length) {
-    next = 0;
-  } else if (reads.some((read) => !read.ok)) {
-    reader.strikes += 1;
-    busy = BACKOFF_MIN[Math.min(reader.strikes, BACKOFF_MIN.length) - 1] * 60 * 1000;
-  } else {
-    reader.strikes = 0;
-    if (wanted.length && now - reader.began < READER_MAX_MS) next = INTERVAL_MIN * 60 * 1000;
-  }
-  if (next) {
-    // No later than the lease's end, so that a takeover is not a whole interval late.
-    for (const source of wanted) {
-      const lease = (homes[source]?.at || 0) + LEASE_MS;
-      if (!edges[source]?.since && lease > now) next = Math.min(next, lease + 2000 - now);
-    }
-  }
-  if (next !== null) busy = next + READER_ROUND_MS;
-  await putKv(env, "reader", { ...reader, busy_until: now + busy }, now).run();
-  const sources = (wanted.length ? wanted : WATCHED).map((source) => ({
-    source,
-    url: `${SOURCES[source].site}/ua/shutdowns`,
-    ...address(env, source),
-  }));
-  return next === null ? { next_s: null } : { next_s: Math.round(next / 1000), sources };
+// The house's groups by home's last push, and those of them it shows (as chosen_groups in app/dtek/protocol.py).
+export function groupsOf({ snapshot, groups: shown = [] }) {
+  const days = snapshot?.days || [];
+  // Home holds the schedule, but not the groups, while DTEK names the house without one.
+  const all = snapshot?.groups?.length ? snapshot.groups : [...new Set(days.flatMap((day) => day.lines.map((line) => line.group)))];
+  const chosen = all.filter((group) => shown.includes(group));
+  return { all, shown: chosen.length ? chosen : all };
 }
+
+// The copy knows nothing of the house itself, so DTEK's entry of it is rebuilt from what home knew: parse_house must
+// give `outage` and the availability again, or the reserve tells of a notice's start or end that it cannot know.
+export function readFrom(push, outage, fact, now) {
+  const { snapshot } = push;
+  return {
+    house: {
+      sub_type_reason: groupsOf(push).all,
+      sub_type: outage?.reason ?? "",
+      start_date: outage?.start ?? "",
+      end_date: outage?.end ?? "",
+      type: outage?.kind === "planned" ? "1" : "",
+      voluntarily: snapshot.availability === "voluntary",
+      cek: snapshot.availability === "cek",
+    },
+    // The time the page says DTEK's data is of, in getHomeNum's "HH:MM DD.MM.YYYY".
+    house_ts: stamp(fact.update) > stamp(snapshot.schedule_updated) ? fact.update.split(" ").reverse().join(" ") : snapshot.outage_updated,
+    fact,
+    names: Object.fromEntries(snapshot.days.flatMap((day) => day.lines.map((line) => [line.group, line.name]))),
+    read_at: now,
+  };
+}
+
+// With home away nobody hears of a notice lifted or prolonged, and one that suspends the schedules would silence them
+// until home is back. So it ends at the restoration time it names ("HH:MM DD.MM.YYYY" in Kyiv), or without one
+// NOTICE_MS after home's last push.
+export function over(end, homeAt, now) {
+  if (now - homeAt < LEASE_MS) return false;
+  const utc = stamp((end || "").split(" ").reverse().join(" "));
+  if (!utc) return now - homeAt >= NOTICE_MS;
+  // The first of the hour that comes twice, as parse_dtek_datetime in app/timeutil.py.
+  const summer = utc - 3 * 3600 * 1000;
+  return now >= (parseInt(KYIV_HOUR.format(summer), 10) === new Date(utc).getUTCHours() ? summer : summer + 3600 * 1000);
+}
+
+// A baseline or a snapshot without a notice that is over.
+const standing = (known, homeAt, now) =>
+  known?.outage && over(known.outage.end, homeAt, now) ? { ...known, outage: null, clear_streak: 0 } : known;
+
+const NO_NOTICE = { sub_type: "", start_date: "", end_date: "", type: "" };
+const HOUSE = "house";
+const asAnswered = (read, homeAt, now) => ({
+  building: HOUSE,
+  answer: {
+    result: true,
+    data: { [HOUSE]: over(read.house.end_date, homeAt, now) ? { ...read.house, ...NO_NOTICE } : read.house },
+    updateTimestamp: read.house_ts,
+  },
+  fact: read.fact,
+  names: read.names,
+  read_at: read.read_at,
+});
 
 export class Watcher extends DurableObject {
   constructor(ctx, env) {
@@ -436,7 +420,6 @@ export class Watcher extends DurableObject {
   async status(source) {
     const got = await this.ctx.storage.get(["reserve", "shadow", "outbox", "fact_update", "shown", "shadow_shown"]);
     const { home, edge } = await rowsFor(this.env, source);
-    const reader = await this.env.DB.prepare("SELECT value FROM kv WHERE name = 'reader'").first();
     const now = Date.now();
     const push = home?.body || {};
     const ago = (ms) => (ms ? Math.round((now - ms) / 1000) : null);
@@ -462,7 +445,6 @@ export class Watcher extends DurableObject {
       shadow_shown: (got.get("shadow_shown") || []).map((d) => d.date),
       outbox: (got.get("outbox") || []).length,
       alarm: await this.ctx.storage.getAlarm(),
-      reader: json(reader?.value),
       fact_update: got.get("fact_update") || null,
       read_at: json(edge.read)?.read_at || null,
       power: json(edge.power),
@@ -497,46 +479,99 @@ export class Watcher extends DurableObject {
     await this.wakeToSend();
   }
 
-  async accept(source, read, run) {
-    const got = await this.ctx.storage.get(["fact_update", "layout"]);
+  async download(row, source, dir, groups) {
+    row.colo = dir ? `${COPY}/hidden` : COPY;
+    const key = `copy_${dir}`;
+    const held = await this.ctx.storage.get(key);
+    const kept = held?.groups === groups.join() ? held : null;
+    try {
+      return await within(COPY_TIMEOUT_MS, async (signal) => {
+        const headers = kept ? { "if-none-match": kept.etag } : {};
+        const response = await fetch(`${COPY_URL}/${dir}dtek-${source}.json`, { headers, signal });
+        row.http = response.status;
+        if (kept && response.status === 304) return kept.file;
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (dir && response.status === 404) return null;
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const file = readCopy(await response.text(), groups);
+        const etag = response.headers.get("etag");
+        if (etag) await this.ctx.storage.put(key, { etag, groups: groups.join(), file });
+        return file;
+      });
+    } catch (e) {
+      throw new Error(`${row.colo}: ${e.message}`);
+    }
+  }
+
+  async schedule(row, source, { all, shown }, now) {
+    const main = await this.download(row, source, "", all);
+    if (main.ok === undefined) throw new Error(`${COPY}: no status`);
+    const wrong = main.fact && flaw(main.fact, shown);
+    if (main.ok && main.fact) {
+      if (wrong) throw new Error(`${COPY}: ${wrong}`);
+      if (!(now - main.seen <= COPY_FRESH_MS)) throw new Error(`${COPY}: not renewed for hours`);
+      return main.fact;
+    }
+    const why = main.ok ? "no schedule" : main.code;
+    const hidden = await this.download(row, source, "hidden/", all);
+    if (!hidden?.fact || !(now - hidden.seen <= COPY_FRESH_MS)) throw new Error(`${COPY}: ${why}`);
+    const hiddenWrong = flaw(hidden.fact, shown);
+    if (hiddenWrong) throw new Error(`${row.colo}: ${hiddenWrong}`);
+    if (!main.fact || wrong || stamp(main.fact.update) <= stamp(hidden.fact.update)) return hidden.fact;
+    row.colo = COPY;
+    return main.fact;
+  }
+
+  async read(source) {
+    const now = Date.now();
+    const got = await this.ctx.storage.get(["fact_update", "layout", "reserve"]);
     if (got.get("layout") !== LAYOUT) {
       await this.ctx.storage.delete(OBSOLETE);
       await this.ctx.storage.put("layout", LAYOUT);
     }
-    const row = {
-      at: read.at,
-      source,
-      interval: INTERVAL_MIN,
-      ok: read.ok ? 1 : 0,
-      refreshed: 0,
-      challenged: read.http === 403 ? 1 : 0,
-      http: read.http,
-      iinfo: read.iinfo?.slice(0, 100),
-      ms: read.ms,
-      fact_changed: 0,
-      error: read.error?.slice(0, 2000),
-      colo: `github:${run}`,
-    };
+    const { home, edge } = await rowsFor(this.env, source);
+    const push = home?.body || {};
+    const row = { at: now, source, interval: INTERVAL_MIN, ok: 0, refreshed: 0, fact_changed: 0 };
     const writes = [];
-    if (read.ok) {
+    try {
+      const groups = groupsOf(push);
+      if (!groups.all.length) throw new Error("home has pushed no group of the house");
+      const fact = await this.schedule(row, source, groups, now);
+      const known = got.get("reserve")?.baseline || push.baseline;
+      const left = standing(known, home.at, now);
+      const read = readFrom(push, left?.outage, fact, now);
       const { house } = read;
-      const reason = String(house.sub_type || "").trim();
-      const start = String(house.start_date || "").trim();
-      const end = String(house.end_date || "").trim();
       Object.assign(row, {
-        groups: (house.sub_type_reason || []).join(","),
+        ok: 1,
+        groups: groups.all.join(","),
         // Same test the site uses to show a notice instead of "no outage".
-        outage: reason || start || end ? `${start}|${end}` : "",
-        notice: reason ? `${house.type || ""}:${reason}`.slice(0, 120) : null,
+        outage: house.sub_type || house.start_date || house.end_date ? `${house.start_date}|${house.end_date}` : "",
+        notice: house.sub_type ? `${house.type}:${house.sub_type}`.slice(0, 120) : null,
         updated_ts: read.house_ts,
-        fact_update: read.fact.update,
-        fact_changed: read.fact.update !== got.get("fact_update") ? 1 : 0,
+        fact_update: fact.update,
+        fact_changed: fact.update !== got.get("fact_update") ? 1 : 0,
       });
-      await this.ctx.storage.put({ source, fact_update: read.fact.update });
-      Object.assign(row, await this.turn(source, read));
-      const kept = { house, house_ts: read.house_ts, read_at: read.at, fact: read.fact, names: read.names };
-      writes.push(setEdge(this.env, source, { read: JSON.stringify(kept) }));
+      await this.ctx.storage.put({ source, fact_update: fact.update });
+      // The copy lags DTEK by up to 20 min, and is not renewed for a new stamp alone: home may know a newer schedule.
+      if (stamp(fact.update) < Math.max(stamp(push.snapshot.schedule_updated), stamp(json(edge.read)?.fact?.update))) {
+        // A notice just over still lets out the schedules it kept back: dtek-brain fills in the newest days it knows.
+        // And a turn that home, back again, did not claim must end.
+        if (left !== known || (edge.since && now - home.at < LEASE_MS)) {
+          Object.assign(row, await this.turn(source, { ...read, fact: { ...fact, data: {} } }));
+        }
+        row.mode = "older";
+      } else {
+        Object.assign(row, await this.turn(source, read));
+        if (!row.error) writes.push(setEdge(this.env, source, { read: JSON.stringify(read) }));
+      }
+      if (row.error) row.ok = 0;
+    } catch (e) {
+      Object.assign(row, { ok: 0, error: String(e.message || e).slice(0, 300) });
     }
+    row.ms = Date.now() - now;
+    const taken = writes.length > 0;
     const columns = Object.keys(row);
     writes.push(
       this.env.DB.prepare(`INSERT INTO runs (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).bind(
@@ -545,11 +580,11 @@ export class Watcher extends DurableObject {
     );
     await this.env.DB.batch(writes);
     await this.wakeToSend();
-    if (read.ok && this.ctx.getWebSockets().length) await this.tell(source);
+    if (taken && this.ctx.getWebSockets().length) await this.tell(source);
   }
 
-  async turn(source, { house, house_ts, fact, names, at: now }) {
-    const { building } = address(this.env, source);
+  async turn(source, read) {
+    const { house, fact, read_at: now } = read;
     const mode = this.mode();
     if (mode === "off") return { mode };
     // No claim gets in between: a home that comes back gets the baseline of exactly what was queued.
@@ -562,7 +597,7 @@ export class Watcher extends DurableObject {
         const got = await this.ctx.storage.get(["reserve", "shadow", "outbox", ...Object.values(SHOWN)]);
         const homeInCharge = homeAge !== null && homeAge < LEASE_MIN * 60;
         if (homeInCharge) {
-          if (got.get("reserve")) {
+          if (got.get("reserve") || edge.since) {
             await setEdge(this.env, source, { since: null }).run();
             await this.ctx.storage.delete("reserve");
             console.warn(`${source}: the home service pushed without claiming; the reserve stops`);
@@ -574,8 +609,10 @@ export class Watcher extends DurableObject {
         const key = homeInCharge ? "shadow" : "reserve";
         const state = got.get(key);
         // The chats have seen home's baseline days (its messages and its mini app): starting from them, a takeover
-        // does not send today's schedule once more.
-        const seen = !state && Array.isArray(push.baseline.days) ? push.baseline.days : null;
+        // does not send today's schedule once more. But under a notice that suspends the schedules home only records
+        // them: then only what the reserve itself has shown counts.
+        const untold = key === "reserve" && push.baseline.outage?.schedules_suspended;
+        const seen = !state && !untold && Array.isArray(push.baseline.days) ? push.baseline.days : null;
         const shown = seen || got.get(SHOWN[key]);
         if (key === "reserve" && !edge.since) {
           // Before anything is queued: from now on a claim comes to this object, and waits for this turn.
@@ -591,11 +628,8 @@ export class Watcher extends DurableObject {
             JSON.stringify({
               source,
               now,
-              building,
-              answer: { result: true, data: { [building]: house }, updateTimestamp: house_ts },
-              fact,
-              names,
-              baseline: state ? state.baseline : push.baseline,
+              ...asAnswered(read, home.at, now),
+              baseline: standing(state ? state.baseline : push.baseline, home.at, now),
               fingerprint: push.fingerprint,
               lang: push.lang,
               notify_outages: push.notify_outages,
@@ -656,7 +690,9 @@ export class Watcher extends DurableObject {
       held.add(item.chat);
       keep.push(item);
     }
-    await this.ctx.storage.put("outbox", keep);
+    // What a read or the power watch queued during the sends comes after what was there.
+    const added = (await this.ctx.storage.get("outbox")).slice(outbox.length);
+    await this.ctx.storage.put("outbox", [...keep, ...added]);
   }
 }
 
@@ -944,22 +980,19 @@ async function checkPower(env, now, homes, kv) {
   await env.DB.batch(writes);
 }
 
-const readAt = (edge) => json(edge?.read)?.read_at || 0;
-
 // The first error since then: a text that changes would be a new alert each time.
 async function troublesOf(env, source, now) {
-  const [edge, kv] = await env.DB.batch([
-    env.DB.prepare("SELECT json_extract(read, '$.read_at') AS read_at FROM edge WHERE source = ?").bind(source),
-    env.DB.prepare("SELECT name, value FROM kv WHERE name IN ('power_check', 'reader')"),
+  const [good, check] = await env.DB.batch([
+    lastGood(env, source),
+    env.DB.prepare("SELECT value FROM kv WHERE name = 'power_check'"),
   ]);
-  const { power_check, reader } = Object.fromEntries(kv.results.map((row) => [row.name, json(row.value)]));
+  const power_check = json(check.results[0]?.value);
   const found = [];
-  const last = edge.results[0]?.read_at;
+  const last = good.results[0].at;
   if (last && now - last > READ_LATE_MS) {
-    const failed = await env.DB.prepare("SELECT error FROM runs WHERE source = ? AND at > ? AND ok = 0 ORDER BY at LIMIT 1")
+    const failed = await env.DB.prepare("SELECT error FROM runs WHERE source = ? AND at >= ? AND ok = 0 ORDER BY at LIMIT 1")
       .bind(source, last).first();
-    const error = failed?.error || (reader?.error ? `the reader does not start: ${reader.error}` : "the reader brings nothing");
-    found.push({ what: "DTEK", since: last, error: error.slice(0, 100) });
+    found.push({ what: "DTEK", since: last, error: (failed?.error || "nothing is read").slice(0, 100) });
   }
   const power = power_check?.[source];
   if (power?.fails >= POWER_CHECK_FAILS) found.push({ what: "power", since: power.since, error: power.error });
@@ -986,22 +1019,16 @@ async function judgePower(env, source, home, edge, observed, now, writes) {
     console.warn(`${source}: power first seen ${observed.on ? "on" : "off"} at ${iso(observed.at)}`);
     return keep({ on: observed.on, since: Math.min(observed.at, now), first: true });
   }
-  const { building } = address(env, source);
   const read = json(edge.read);
+  const baseline = standing(push.baseline, home?.at, now);
   const context =
-    read && (!push.baseline || !home.at || read.read_at >= home.at)
-      ? {
-          answer: { result: true, data: { [building]: read.house }, updateTimestamp: read.house_ts },
-          fact: read.fact,
-          names: read.names,
-          read_at: read.read_at,
-          baseline: push.baseline,
-        }
-      : push.baseline
-        ? { baseline: push.baseline, read_at: home.at }
+    read && (!baseline || !home.at || read.read_at >= home.at)
+      ? { ...asAnswered(read, home?.at, now), baseline }
+      : baseline
+        ? { baseline, read_at: home.at }
         : {};
   const reply = JSON.parse(
-    await env.BRAIN.power(JSON.stringify({ source, now, lang: push.lang || "uk", building, groups: push.groups || [], ...context, state, observed })),
+    await env.BRAIN.power(JSON.stringify({ source, now, lang: push.lang || "uk", groups: push.groups || [], ...context, state, observed })),
   );
   const items = [];
   for (const text of reply.texts) {
@@ -1050,7 +1077,6 @@ async function pageBody(env, source, now) {
   const pushed = push.snapshot && pushedAt && (!read || pushedAt > read.read_at) ? push.snapshot : null;
   if (!read && !pushed) return null;
   const kv = Object.fromEntries(kvRows.results.map((row) => [row.name, json(row.value)]));
-  const { building } = address(env, source);
   let victron = null;
   const v = SOURCES[source].victron ? newerVictron(kv.victron, push.victron) : null;
   if (v) {
@@ -1067,15 +1093,8 @@ async function pageBody(env, source, now) {
     min_grid_voltage: DEYE_MIN_GRID_V,
   };
   const dtek = pushed
-    ? { snapshot: pushed, read_at: pushedAt }
-    : {
-        building,
-        answer: { result: true, data: { [building]: read.house }, updateTimestamp: read.house_ts },
-        fact: read.fact,
-        names: read.names,
-        read_at: read.read_at,
-        baseline: push.baseline,
-      };
+    ? { snapshot: standing(pushed, pushedAt, now), read_at: pushedAt }
+    : { ...asAnswered(read, pushedAt, now), baseline: standing(push.baseline, pushedAt, now) };
   return env.BRAIN.page(
     JSON.stringify({
       source,
@@ -1236,20 +1255,29 @@ export default {
   async scheduled(controller, env) {
     const now = Date.now();
     const at = new Date(controller.scheduledTime);
-    const { homes, edges, kv } = await allRows(env);
-    const wanted = WATCHED.filter((source) => readsWanted(env, homes[source], edges[source] || {}, now));
+    const { homes, edges, kv, reads } = await allRows(env);
     const minute = env.PAUSED !== "1" && at.getUTCMinutes() === CHECK_MINUTE;
     const check = minute && at.getUTCHours() % CHECK_EVERY_H === 0;
-    const again = minute && WATCHED.some((source) => now - readAt(edges[source]) > READ_AGAIN_MS);
-    if ((wanted.length || check || again) && !(kv.reader?.busy_until > now)) {
-      const pushed = (source) => (homes[source]?.at ? `${Math.round((now - homes[source].at) / 1000)} s ago` : "never");
-      console.warn(`reader: started ${wanted.length ? `for ${wanted.map((s) => `${s} (last good push ${pushed(s)})`).join(", ")}` : "as a check"}`);
-      try {
-        await startReader(env, kv.reader || {}, now);
-      } catch (e) {
-        console.error(`reader: ${e}`);
+    const good = minute ? await env.DB.batch(WATCHED.map((source) => lastGood(env, source))) : [];
+    const due = WATCHED.filter((source, i) => {
+      if (!readsWanted(env, homes[source], edges[source] || {}, now)) {
+        return check || (minute && now - good[i].results[0].at > READ_AGAIN_MS);
       }
-    }
+      const last = reads[source];
+      const lease = (homes[source]?.at || 0) + LEASE_MS;
+      // At the lease's end whenever the last read was, so that a takeover is not a whole interval late.
+      return now - last >= READ_EVERY_MS || (last < lease && lease <= now);
+    });
+    // Beside the rest, which must not wait for the copy's timeouts.
+    const reading = Promise.all(
+      due.map(async (source) => {
+        try {
+          await watcher(env, source).read(source);
+        } catch (e) {
+          console.error(`${source}: read: ${e}`);
+        }
+      }),
+    );
     if (env.PAUSED !== "1") {
       const hourly = minute && Object.keys(kv.power_check || {}).length > 0;
       const alive = WATCHED.every((source) => homes[source]?.alive_at && now - homes[source].alive_at < LEASE_MS);
@@ -1273,6 +1301,7 @@ export default {
       for (const source of WATCHED) await tellPages(env, source, kv);
     }
     if (at.getUTCHours() === 3 && at.getUTCMinutes() === 0) await prune(env, now);
+    await reading;
   },
 
   async fetch(request, env) {
@@ -1281,12 +1310,6 @@ export default {
     if (page) return standIn(request, env, page);
     const data = url.pathname.match(/^\/page\/([a-z]+)$/);
     if (request.method === "GET" && data && SOURCES[data[1]]?.page) return pageData(request, env, data[1]);
-    if (request.method === "POST" && url.pathname === "/reader") {
-      const now = Date.now();
-      const claims = await readerClaims(request, now);
-      if (!claims) return new Response("unauthorized", { status: 401 });
-      return Response.json(await readerCall(env, claims.run_id, (await request.json().catch(() => null)) || {}, now));
-    }
     const match = url.pathname.match(/^\/(home|claim|status|test)\/([a-z]+)$/);
     if (request.method !== "POST" || !match || !SOURCES[match[2]]) return new Response("not found", { status: 404 });
     if (!authorized(request, env)) return new Response("unauthorized", { status: 401 });

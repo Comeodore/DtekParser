@@ -1,16 +1,20 @@
+import base64
 import copy
+import json
 import re
 import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
 
+import playwright
 import pytest
 
 from app import brain
 from app.collector import SourceCollector
 from app.config import ConfigError, load_settings
 from app.dtek.models import Snapshot
+from app.dtek.protocol import parse_house
 from app.edge import AWAY_AFTER, Edge
 from app.engine.events import ScheduleChange, ScheduleEvent
 from app.inverter.reading import parse_device_latest
@@ -18,7 +22,8 @@ from app.notify.messages import render_power
 from app.notify.router import Router
 from app.power.state import PowerState, PowerStatus, PowerTransition
 from app.storage.memory import MemoryStore
-from tests.conftest import BASE_ENV, kyiv, one
+from app.timeutil import parse_dtek_datetime
+from tests.conftest import BASE_ENV, fixture, kyiv, one
 from tests.test_collector import DAY_OCT1, DAY_OCT2, FakeSite, fact, hours, texts
 from tests.test_inverter import device
 
@@ -638,3 +643,137 @@ def test_dtek_brain_loads_with_the_standard_library_alone():
 def test_home_claims_a_source_back_before_the_reserves_lease_runs_out():
     lease = re.search(r"^const LEASE_MIN = (\d+);$", (ROOT / "edge" / "worker.js").read_text(), re.M)
     assert lease and AWAY_AFTER < timedelta(minutes=int(lease[1]))
+
+
+def worker(expression, *args):
+    """Evaluates `expression` over worker.js (`w`) and `args` (`a`) with the Node.js that Playwright brings."""
+    source = (ROOT / "edge" / "worker.js").read_text()
+    source = re.sub(r"^import { DurableObject } .*$", "class DurableObject {}", source, count=1, flags=re.M)
+    source = re.sub(r"^import PAGE_HTML .*$", "const PAGE_HTML = '';", source, count=1, flags=re.M)
+    script = f"""const w = await import("data:text/javascript;base64,{base64.b64encode(source.encode()).decode()}");
+        const a = {json.dumps(args)};
+        let out;
+        try {{ out = {{ value: {expression} }}; }} catch (e) {{ out = {{ error: e.message }}; }}
+        console.log(JSON.stringify(out));"""
+    node = Path(playwright.__file__).parent / "driver" / "node"
+    run = subprocess.run([node, "--input-type=module", "-"], input=script, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+TWO_GROUPS = {"GPV4.1": hours(8, 9), "GPV2.2": hours(3)}
+
+
+def copy_file(fact_, **status):
+    """A file of the copy, in its collector's order of keys."""
+    return json.dumps({
+        "status": {"ok": True, "code": "ok", "message": 'DisconSchedule.<key> = {…} "x"', **status},
+        "notice": {"text": 'Увага: "fact": {', "fetchedAt": "2026-10-01T19:42:00+03:00"},
+        "schedules": {"4.1": {"intervals": [{"kind": "off", "origin": "fact"}]}},
+        "raw": {"preset": {"sch_names": {}}, "fact": fact_},
+    }, ensure_ascii=False, indent=2) + "\n"
+
+
+def test_the_copy_is_cut_to_the_houses_groups():
+    whole = fact("01.10.2026 19:40", {DAY_OCT1: TWO_GROUPS, DAY_OCT2: TWO_GROUPS})
+    read = worker("w.readCopy(...a)", copy_file(whole), ["GPV4.1"])["value"]
+    assert read == {"ok": True, "code": "ok", "seen": ms(kyiv(2026, 10, 1, 19, 42)),
+                    "fact": {**whole, "data": {day: {"GPV4.1": hours(8, 9)} for day in (DAY_OCT1, DAY_OCT2)}}}
+    failed = worker("w.readCopy(...a)", copy_file(None, ok=False, code="waf_blocked"), ["GPV4.1"])["value"]
+    assert (failed["ok"], failed["code"], failed["fact"]) == (False, "waf_blocked", None)
+    assert worker("w.readCopy(...a)", copy_file({**whole, "data": []}), ["GPV4.1"])["value"]["fact"] is None
+    text = copy_file(whole)
+    for changed in text.replace('"fact":', '"facts":'), text[:-40], text.replace("\n  }\n}\n", ',"more": {}\n  }\n}\n'):
+        assert worker("w.readCopy(...a)", changed, ["GPV4.1"]) == {"error": "fact is not where it was"}
+
+
+def test_a_schedule_not_whole_for_the_house_is_refused():
+    short = {hour: value for hour, value in hours().items() if hour != "24"}
+    first, now = {DAY_OCT1: TWO_GROUPS}, "01.10.2026 19:40"
+    flaws = [worker("w.flaw(...a)", fact(update, {**first, DAY_OCT2: second}), ["GPV4.1"])["value"]
+             for update, second in ((now, TWO_GROUPS), (now, {"GPV2.2": hours()}), (now, {"GPV4.1": short}),
+                                    ("2026-10-01 19:40", TWO_GROUPS))]
+    missing = "not every hour of GPV4.1 is there"
+    assert flaws == [None, missing, missing, "fact.update is not a stamp"]
+
+
+def test_dteks_stamps_are_compared_by_time():
+    stamps = ["30.09.2026 23:59", "01.10.2026 00:10", "01.10.2026 19:40", "01.01.2027 00:00"]
+    values = worker("a[0].map(w.stamp)", stamps)["value"]
+    assert values == sorted(set(values)) and all(values)
+    assert worker("a[0].map(w.stamp)", ["", None, "19:40 01.10.2026", "41.10.2026 19:40"])["value"] == [0, 0, 0, 0]
+
+
+SUSPENDED = "Екстренні відключення (Аварійне без застосування графіку погодинних відключень)"
+NOTICES = {
+    **fixture("outage_entries_20261001.json"),
+    "suspended": {"type": "2", "sub_type": SUSPENDED, "start_date": "11:35 30.09.2026", "end_date": "20:00 01.10.2026"},
+    "planned_like_emergency": {"type": "1", "sub_type": "Аварійні роботи", "start_date": "10:00 01.10.2026", "end_date": ""},
+    "other": {"type": "3", "sub_type": "Стабілізаційне відключення", "start_date": "10:00 01.10.2026", "end_date": ""},
+    "none": {"type": "", "sub_type": "", "start_date": "", "end_date": ""},
+    "building_managed": {"voluntarily": True},
+    "other_operator": {"cek": True},
+}
+
+
+@pytest.mark.parametrize("entry", NOTICES.values(), ids=NOTICES)
+async def test_the_reserve_rebuilds_the_house_home_knew(pipeline, entry):
+    collector, site, _, clock, edge = pipeline
+    site.answer["data"]["7"].update({**entry, "sub_type_reason": ["GPV4.1"]})
+    await collector.cycle()
+    push = edge.calls[-1][2]
+    newer = fact("01.10.2026 19:40", {DAY_OCT1: {"GPV4.1": hours()}, DAY_OCT2: {"GPV4.1": hours(8, 9)}})
+    at = kyiv(2026, 10, 1, 19, 45)
+    read = worker("w.readFrom(a[0], a[0].baseline.outage, a[1], a[2])", push, newer, ms(at))["value"]
+    answer = {"result": True, "data": {"7": read["house"]}, "updateTimestamp": read["house_ts"]}
+    house, known = parse_house(answer, "7"), collector.latest
+    assert (house.groups, house.outage, house.availability) == (known.groups, known.outage, known.availability)
+    assert read["names"] == {line.group: line.name for day in known.days for line in day.lines}
+    assert house.outage_updated == "19:40 01.10.2026"
+    reply = reserve_read(site, push, at, answer=answer, fact=newer)
+    assert not any(event.startswith("outage") for event in reply["events"])
+    assert reply["baseline"]["outage"] == push["baseline"]["outage"]
+    unchanged = worker("w.readFrom(a[0], null, a[1], 0).house_ts", push, site.fact)["value"]
+    assert unchanged == known.outage_updated
+
+
+def test_the_house_without_its_group_is_read_by_the_lines_home_holds():
+    day = one(date(2026, 10, 1)).to_dict()
+    held, whole = {"groups": [], "days": [day]}, {"groups": ["GPV2.2", "GPV4.1"], "days": []}
+    assert worker("a.map(w.groupsOf)", {"snapshot": held}, {"snapshot": whole, "groups": ["GPV4.1"]},
+                  {"snapshot": whole, "groups": []}, {})["value"] == [
+        {"all": ["GPV4.1"], "shown": ["GPV4.1"]}, {"all": ["GPV2.2", "GPV4.1"], "shown": ["GPV4.1"]},
+        {"all": ["GPV2.2", "GPV4.1"], "shown": ["GPV2.2", "GPV4.1"]}, {"all": [], "shown": []}]
+
+
+def test_a_notice_is_over_at_its_end_in_kyiv_once_home_is_away():
+    ends = ["09:34 29.12.2026", "09:34 01.07.2026", "00:00 01.01.2027"]
+    # The days the clock changes: an hour that comes twice, and one that does not come.
+    ends += [f"{hour:02d}:{minute} {day}" for day in ("25.10.2026", "28.03.2027") for hour in range(24) for minute in ("00", "30")]
+    second, lease, day = 1000, 5 * 60_000, 24 * 3600_000
+    cases = [(end, ms(at) - day, ms(at) + late) for end in ends for at in [parse_dtek_datetime(end)] for late in (-second, 0)]
+    assert worker("a[0].map((c) => w.over(...c))", cases)["value"] == [False, True] * len(ends)
+
+    at = ms(parse_dtek_datetime("09:34 29.12.2026"))
+    pushing = [("09:34 29.12.2026", at + day - lease + second, at + day), ("", at + day - lease + second, at + day)]
+    assert worker("a[0].map((c) => w.over(...c))", pushing)["value"] == [False, False]
+    unreadable = [(end, at, at + 4 * 3600_000 + late) for end in ("", None, "29.12.2026", "31:00 29.12.2026") for late in (-second, 0)]
+    assert worker("a[0].map((c) => w.over(...c))", unreadable)["value"] == [False, True] * 4
+
+
+async def test_a_notice_that_is_over_lets_out_the_schedules_it_kept_back(pipeline):
+    collector, site, _, _, edge = pipeline
+    site.answer["data"]["7"].update({**NOTICES["suspended"], "sub_type_reason": ["GPV4.1"]})
+    site.fact = fact("01.10.2026 17:40", {DAY_OCT1: {"GPV4.1": hours(21)}, DAY_OCT2: {"GPV4.1": hours(8, 9)}})
+    await collector.cycle()
+    push = edge.calls[-1][2]
+    now = kyiv(2026, 10, 1, 20, 4)
+    read = worker("w.readFrom(a[0], null, a[1], a[2])", push, site.fact, ms(now))["value"]
+    answer = {"result": True, "data": {"7": read["house"]}, "updateTimestamp": read["house_ts"]}
+    left = dict(push, baseline={**push["baseline"], "outage": None})
+    # The second as worker.js sends it when the copy is older than what is known.
+    for known in site.fact, {**site.fact, "update": "01.10.2026 15:00", "data": {}}:
+        reply = reserve_read(site, left, now, answer=answer, fact=known, shown=[])
+        assert reply["texts"] == ["📅 <b>Today's schedule</b> (01.10)\n\n🔴 21:00 – 22:00\n\n"
+                                  "📅 <b>Tomorrow's schedule</b> (02.10)\n\n🔴 08:00 – 10:00"]
+        assert reply["events"] == [] and reply["baseline"] == {**push["baseline"], "outage": None}

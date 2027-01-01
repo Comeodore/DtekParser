@@ -55,9 +55,8 @@ The home server is `ssh ${DTEK_DEPLOY_HOST:-ubuntu}`, directory `/opt/dtek-servi
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment.
 
 ## For every part
-- The repo and its Actions logs are public: no real address, coordinates, chat id or token in code, tests, commit
-  messages or logs. Examples use "вул. Прикладна". The real values live only in the server's `.env` and in the
-  workers' secrets.
+- The repo is public: no real address, coordinates, chat id or token in code, tests, commit messages or logs.
+  Examples use "вул. Прикладна". The real values live only in the server's `.env` and in the workers' secrets.
 - `/opt/dtek-service/.env` is configuration, not code: edit it there, then `docker compose up -d --no-build dtek`
   or `reserve` (the compose names of `dtek-service` and `deye-reserve`). Both read the `DEYE_RESERVE_*` panel,
   sun-model and night-hour keys: after changing one of those, recreate both.

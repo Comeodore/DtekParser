@@ -65,9 +65,6 @@ the mini app on each source's port.
 - `dtek-brain` bundles every module `app/brain.py` imports, directly or not. They must import only the standard
   library at load time (hence the lazy aiohttp import in `sun.py`, and energy settings outside `config.py`). The
   baseline format (`BASELINE_VERSION`) and the message texts are shared with the reserve.
-- `dtek/client.py` is also the reserve's reader on GitHub (`edge/reader.py`), where only playwright and aiohttp
-  are installed: keep its imports to those and the standard library, and `app/__init__.py` and
-  `app/dtek/__init__.py` empty. A push that changes it starts a reader run.
 - `edge.AWAY_AFTER` (3 min) stays below the worker's 5-min lease. Every push carries the bot token and chat ids
   to the reserve; kem's also carries the Deye token.
 - `/metrics` and `/api/v1/inverter/sun` refuse requests with `cf-connecting-ip` (the tunnel). Keep LAN-only data
@@ -81,15 +78,14 @@ the mini app on each source's port.
   through the reserve. No OpenAPI schema or docs are served.
 - The server reads deye-reserve's `DEYE_RESERVE_NIGHT_*`, panel and sun-model settings with the defaults of
   `deye_reserve/config.py`. Tests check that the two agree.
-- `requirements.txt`: the GitHub reader greps the pinned `playwright==` and `aiohttp==` lines. `uvicorn[standard]`
-  provides the WebSocket support.
+- `requirements.txt`: `uvicorn[standard]` provides the WebSocket support.
 
 ## Owner decisions
 - krem's house is on two DTEK lines, and only GPV4.1 cuts its power: `KREM_GROUPS=GPV4.1` shows the chats and the
   page that line alone. The other is journaled by `dtek/lines.py`; emptying `KREM_GROUPS` stops
   `data/lines-krem.jsonl`.
 - From home the page gets everything by push: whatever it shows must reach `Service.on_change`.
-- DTEK data comes from DTEK's own site only: no third-party schedule sources.
+- Home reads DTEK's own site only: no third-party schedule sources. (What the reserve reads: `edge.md`.)
 - `/api/v1/reserve/table` and `webapp_auth.py` stay though no page calls them: they are for the TOU table still
   to be designed for krem's page.
 
