@@ -26,8 +26,9 @@ the mini app on each source's port.
 - `dtek/client.py`: one shared Chromium, one context per site, seeded with `data/state-<source>.json`. It takes
   the cookies and the CSRF token from the shutdowns page, parks the tab on robots.txt and calls `getHomeNum` with
   fetch(). A relaunch leaves the other source's page in the old browser, which closes with its last context.
-- `channel.py` reads DTEK's Telegram channel every 5 min, apart from the collectors, and tells of emergency shutdowns
-  in Kyiv. `engine/emergency.py` holds the rules. On only for a source with `<SOURCE>_DISTRICT` (kem).
+- `channel.py` reads DTEK's Telegram channel every 5 min, apart from the collectors, and tells the chats and the page
+  of emergency shutdowns in Kyiv. `engine/emergency.py` holds the rules. On only for a source with
+  `<SOURCE>_DISTRICT` (kem).
 - `edge.py` hands over with the reserve. `brain.py` never runs here: it is the reserve's `dtek-brain`.
 - `power/verdict.py`: real power against DTEK, for the page's headline. `power/state.py`: the transition rule.
 - `inverter/`: `deye.py` times its polls to the logger's ~72 s upload, `grid_day.py` splits grid use into night and
@@ -60,9 +61,13 @@ the mini app on each source's port.
   lock: a second one waits 120 s, then exits).
 - The channel's state is the baseline of the row `<source>:emergency` in `dtek_source_state`, committed with its
   messages. It has no claim that an emergency still lasts: DTEK often never announces the end. So the house's first
-  read, a change of the district and a post over 12 h old tell nothing.
+  read, a change of the district and a post over 12 h old tell nothing. The page shows the last one known, told or not,
+  for 30 h after its last mention.
+- That state's `on.places` may be missing, as an older home or reserve writes it: the page then goes by `on.parts`, which
+  names none, until the next read fills them in.
 - The rules of `engine/emergency.py` are fitted to real posts: add the post that broke one to
-  `tests/fixtures/dtek_channel.json`, never an invented one. The district is a part of the address: no logs of it.
+  `tests/fixtures/dtek_channel.json`, never an invented one. The district is a part of the address: no logs of it,
+  and nothing in `page_payload`, open to anyone with the link, that marks it. Only the bot's message does, in bold.
 - `power_events` row 1 is kem's power from Home Assistant, row 2 krem's grid from Deye; values `OK` / `ALARM`.
 - A Telegram send whose answer timed out counts as sent (`unconfirmed:`) and is never retried. Unsent DTEK news
   expires after 15 min (the reserve covers the gap), power messages after 6 h.

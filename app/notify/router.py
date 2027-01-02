@@ -74,7 +74,8 @@ class Router:
 
     def for_emergency(self, source: SourceConfig, news: News, snapshot: Optional[Snapshot],
                       now: datetime) -> list[OutgoingMessage]:
-        return self._fan_out(source, render_emergency(news, snapshot, now, source.lang), now, EVENT_TTL)
+        text = render_emergency(news, source.district, snapshot, now, source.lang)
+        return self._fan_out(source, text, now, EVENT_TTL)
 
     def for_power(self, transition: PowerTransition, snapshot: Optional[Snapshot],
                   now: datetime) -> list[OutgoingMessage]:

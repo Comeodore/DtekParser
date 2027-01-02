@@ -42,7 +42,9 @@ def warm_up() -> None:
                 ("TotalDCInputPower", "0"), ("TotalGridPower", "0"), ("DCPowerPV1", "0"), ("DCVoltagePV1", "0"),
                 ("DailyEnergyPurchased", "1.5"))]}
         deye = {"items": [item], "batteries": [["elevator", "1"]], "main": "1", "min_grid_voltage": 100}
-        json.dumps(brain.page(dict(request, lang=lang, read_at=request["now"], victron=victron, deye=deye)))
+        emergency = {"version": 1, "on": {"at": request["now"], "told": None, "parts": True, "places": ["Darnytskyi"]}}
+        json.dumps(brain.page(dict(request, lang=lang, read_at=request["now"], victron=victron, deye=deye,
+                                   emergency=emergency)))
         inverter = {"grid_day": {"day": "2026-10-01", "marks": {"7": 1.0}, "night_start_h": 23, "night_end_h": 7},
                     "sun": {"2026-10-01": 5.0}}
         sun = {"hourly": {"time": [f"2026-10-{d:02d}T{h:02d}:00" for d in (1, 2) for h in range(24)],

@@ -40,12 +40,14 @@ class ChannelMonitor:
 
     def __init__(self, config: SourceConfig, store: Store, router: Router, snapshot: Callable[[], Optional[Snapshot]],
                  on_messages: Callable[[], None] = lambda: None, edge: Optional[Edge] = None,
-                 fetch: Callable[[], Awaitable[str]] = fetch_page, clock: Callable[[], datetime] = now_kyiv):
+                 fetch: Callable[[], Awaitable[str]] = fetch_page, clock: Callable[[], datetime] = now_kyiv,
+                 on_change: Callable[[], None] = lambda: None):
         self.config = config
         self._store = store
         self._router = router
         self._snapshot = snapshot
         self._on_messages = on_messages
+        self._on_change = on_change
         self._edge = edge
         self._fetch = fetch
         self._clock = clock
@@ -90,6 +92,7 @@ class ChannelMonitor:
             if news is not None:
                 await tx.enqueue(self._router.for_emergency(self.config, news, self._snapshot(), now))
         self.state = state
+        self._on_change()
         if news is not None:
             logger.info(f"[{name}] emergency shutdowns {'over' if news.over else 'introduced'} by post {news.post}")
             self._on_messages()

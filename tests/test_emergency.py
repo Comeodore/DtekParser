@@ -12,6 +12,7 @@ from app.config import ConfigError, load_settings
 from app.engine.emergency import DISTRICTS, LEFT, RIGHT, News, cut, follow, read_post
 from app.notify.messages import render_emergency
 from app.notify.router import Router
+from app.page import page_payload
 from app.service import Service
 from app.storage.memory import MemoryStore
 from tests.conftest import BASE_ENV, FIXTURES, emergency, fixture, kyiv, one, snapshot
@@ -147,7 +148,7 @@ def test_the_first_read_tells_nothing_and_sets_the_state():
     state, news = follow(None, [post(5002), post(5005)], now, SHEV)
     assert news is None
     assert state == {"version": 1, "district": SHEV, "read_at": ms(now), "posts": {"5002": "on", "5005": "on"},
-                     "on": {"at": post(5005)[1], "told": None, "parts": False}}
+                     "on": {"at": post(5005)[1], "told": None, "parts": False, "places": []}}
     state, news = follow(state, [post(5002), post(5005), post(5013)], kyiv(2026, 12, 30, 9, 35), SHEV)
     assert news is None
     assert follow(state, [post(5013), post(5020)], kyiv(2026, 12, 30, 23, 55), SHEV)[1] is None
@@ -192,7 +193,7 @@ def test_over_is_told_once_and_only_after_an_introduction():
 def test_an_old_post_only_sets_the_state():
     reader = Reader()
     assert reader.read(kyiv(2026, 10, 9, 7), post(4581)) is None
-    assert reader.state["on"] == {"at": post(4581)[1], "told": None, "parts": False}
+    assert reader.state["on"] == {"at": post(4581)[1], "told": None, "parts": False, "places": []}
     assert reader.read(kyiv(2026, 10, 9, 11, 16), post(4587)) is None
 
 
@@ -274,36 +275,41 @@ TODAY, TOMORROW = date(2026, 10, 11), date(2026, 10, 12)
 NOW = kyiv(2026, 10, 11, 6, 10)
 HEADS = {
     "en": ("🏙 <b>Emergency shutdowns in Kyiv</b>\n⚠️ DTEK has suspended the hourly schedules",
-           "🏙 <b>Emergency shutdowns in parts of Kyiv</b>\n📍 Sviatoshynskyi, Shevchenkivskyi, right bank",
-           "✅ <b>Emergency shutdowns in Kyiv are over</b>", "Latest schedule", "Next outage", "tomorrow"),
+           "🏙 <b>Emergency shutdowns in parts of Kyiv</b>\n📍 Sviatoshynskyi, <b>Shevchenkivskyi</b>, <b>right bank</b>",
+           "✅ <b>Emergency shutdowns in Kyiv are over</b>", "Next outage", "tomorrow"),
     "uk": ("🏙 <b>Екстрені відключення в Києві</b>\n⚠️ ДТЕК призупинив графіки погодинних відключень",
-           "🏙 <b>Екстрені відключення в частині Києва</b>\n📍 Святошинський, Шевченківський, правий берег",
-           "✅ <b>Екстрені відключення в Києві скасовано</b>", "Останній графік", "Наступне відключення", "завтра"),
+           "🏙 <b>Екстрені відключення в частині Києва</b>\n📍 Святошинський, <b>Шевченківський</b>, <b>правий берег</b>",
+           "✅ <b>Екстрені відключення в Києві скасовано</b>", "Наступне відключення", "завтра"),
 }
 
 
 @pytest.mark.parametrize("lang", HEADS)
 def test_messages(lang):
-    city, parts, over, latest, upcoming, tomorrow = HEADS[lang]
+    city, parts, over, upcoming, tomorrow = HEADS[lang]
     intro, in_parts, ended = News(1, False, ()), News(1, False, (SVIA, SHEV, RIGHT)), News(2, True, ())
 
     def text(news, *days, **kw):
-        return render_emergency(news, snapshot(days, **kw), NOW, lang)
+        return render_emergency(news, SHEV, snapshot(days, **kw), NOW, lang)
 
-    today = one(TODAY, [1, 5, 6, 7, 8, *range(16, 23)])
-    assert text(intro, today, one(TOMORROW, [3])) == f"{city}\n📅 {latest}: <b>05:00 – 09:00, 16:00 – 23:00</b>"
-    assert text(in_parts, today) == f"{parts}\n📅 {latest}: <b>05:00 – 09:00, 16:00 – 23:00</b>"
     done = one(TODAY, [1, 2])
     later = one(TOMORROW, range(7, 14), second=[14])
-    assert text(intro, done, later) == f"{city}\n📅 {latest}: <b>{tomorrow} 07:00 – 14:00, 14:30 – 15:00</b>"
-    assert text(intro, one(TODAY, [22, 23]), one(TOMORROW, [0])) == f"{city}\n📅 {latest}: <b>22:00 – 01:00 ({tomorrow})</b>"
-    assert text(intro, done) == text(intro, one(TODAY), one(TOMORROW)) == render_emergency(intro, None, NOW, lang) == city
     suspended = emergency(end="", reason="Екстренні <відключення>", suspended=True)
-    assert f"{latest}: <b>05:00 – 09:00" in text(intro, today, outage=suspended)
+    for news, expected in ((intro, city), (in_parts, parts)):
+        assert text(news, done, later) == text(news, outage=suspended) == expected
+        assert render_emergency(news, SHEV, None, NOW, lang) == expected
     assert text(ended, done, later) == f"{over}\n📅 {upcoming}: <b>{tomorrow} 07:00 – 14:00</b>"
-    assert text(ended) == render_emergency(ended, None, NOW, lang) == over
+    assert text(ended) == render_emergency(ended, SHEV, None, NOW, lang) == over
     assert text(ended, done, later, outage=suspended) == (
         f"{over}\n🚨 {'DTEK' if lang == 'en' else 'ДТЕК'}: Екстренні &lt;відключення&gt;")
+
+
+@pytest.mark.parametrize("places, line", [
+    ((SVIA, SHEV, PODI), "Sviatoshynskyi, <b>Shevchenkivskyi</b>, Podilskyi"),
+    ((RIGHT, DARN), "<b>right bank</b>, Darnytskyi"),
+    ((LEFT, SHEV, RIGHT), "left bank, <b>Shevchenkivskyi</b>, <b>right bank</b>"),
+])
+def test_the_houses_own_part_is_bold(places, line):
+    assert render_emergency(News(1, False, places), SHEV, None, NOW, "en").split("📍 ")[1] == line
 
 
 def test_the_district_is_checked_at_the_start():
@@ -347,6 +353,16 @@ def home():
         def queued(self):
             return [(m.bot, m.chat_id, m.text.split("</b>")[0]) for m in self.store.queued()]
     return Home()
+
+
+async def test_home_and_the_reserve_word_the_parts_alike(home):
+    now, said = kyiv(2026, 11, 5, 9, 31), post(4785)
+    await home.read(kyiv(2026, 11, 5, 9))
+    reply = brain.emergency({"source": "kem", "now": ms(now), "lang": "en", "baseline": None, "state": home.monitor.state,
+                             "posts": home.posts + [said]})
+    await home.read(now, said)
+    assert [m.text for m in home.store.queued()] == reply["texts"] * 2
+    assert reply["texts"][0].endswith("\n📍 Sviatoshynskyi, <b>Shevchenkivskyi</b>, Podilskyi")
 
 
 INTRO = [("lightbot", chat, "🏙 <b>Emergency shutdowns in Kyiv") for chat in ("111", "222")]
@@ -475,3 +491,80 @@ def test_the_page_is_cut_alike_here_and_in_the_worker():
         with pytest.raises(ValueError, match="no post on the page"):
             cut(empty)
         assert worker("w.readChannel(...a)", empty) == {"error": "no post on the page"}
+
+
+def card(state, now, lang="en"):
+    """What the page shows of it from home and from the reserve, which must be the same."""
+    shown = page_payload(None, now, lang, now, False, emergency=state)["emergency"]
+    request = {"source": "kem", "now": ms(now), "read_at": ms(now), "lang": lang, "snapshot": snapshot().to_dict()}
+    assert brain.page({**request, "emergency": state})["emergency"] == shown
+    return shown
+
+
+def test_the_page_shows_the_last_emergency_told_or_not():
+    now = kyiv(2026, 12, 29, 12, 5)
+    state, news = follow(None, [post(5002), post(5005)], now, SHEV)
+    at, until = "2026-12-29T12:00:00+02:00", "2026-12-30T18:00:00+02:00"
+    assert news is None and card(state, now) == card(state, now, "uk") == {"at": at, "until": until, "parts": None}
+    state, _ = follow(state, [post(5005), post(5013), post(5020)], kyiv(2026, 12, 30, 23, 55), SHEV)
+    assert state["on"] is None and card(state, now) is None
+    assert card(None, now) is None and card({**start(SHEV), "version": 2}, now) is None
+
+
+def test_the_page_names_the_parts_of_the_last_mention_and_marks_none():
+    reader = Reader()
+    reader.read(kyiv(2026, 11, 5, 9, 31), post(4785))
+    assert card(reader.state, kyiv(2026, 11, 5, 9, 31))["parts"] == [SVIA, SHEV, PODI]
+    assert card(reader.state, kyiv(2026, 11, 5, 9, 31), "uk")["parts"] == ["Святошинський", "Шевченківський", "Подільський"]
+    later = kyiv(2026, 11, 5, 13)
+    assert reader.read(later, post(4786, CHANNEL["4717"][1], later)) is None
+    assert card(reader.state, later) == {"at": later.isoformat(), "until": "2026-11-06T19:00:00+02:00", "parts": [RIGHT]}
+    everywhere = kyiv(2026, 11, 5, 14)
+    reader.read(everywhere, post(4787, CHANNEL["4796"][1], everywhere))
+    assert card(reader.state, everywhere)["parts"] is None
+
+
+@pytest.mark.parametrize("at, until", [
+    (kyiv(2026, 12, 29, 12, 0, 59), kyiv(2026, 12, 30, 18)),
+    (kyiv(2026, 10, 24, 12, 0, 1), kyiv(2026, 10, 25, 17)),     # 25 hours that day
+])
+def test_the_page_shows_it_for_thirty_hours(at, until):
+    state = {**start(SHEV), "on": {"at": ms(at), "told": None, "parts": False, "places": []}}
+    assert card(state, until - timedelta(seconds=1))["until"] == until.isoformat()
+    assert card(state, until) is None
+
+
+@pytest.mark.parametrize("number, unnamed, named", [(4785, [], [SVIA, SHEV, PODI]), (4796, None, None)])
+def test_a_state_without_the_places_is_shown_and_gets_them_from_the_page_read_next(number, unnamed, named):
+    reader, now = Reader(), datetime.fromtimestamp(post(number)[1] / 1000).astimezone()
+    reader.read(now, post(number))
+    whole = reader.state
+    reader.state = {**whole, "on": {k: v for k, v in whole["on"].items() if k != "places"}}
+    assert card(reader.state, now)["parts"] == unnamed
+    assert reader.read(now) is None
+    assert reader.state["on"] == whole["on"] and card(reader.state, now)["parts"] == named
+    assert [told for told, _ in reader.told] == [number]
+
+
+async def test_open_pages_of_the_source_alone_hear_of_it(home, monkeypatch):
+    service = Service(home.settings, store=home.store, gateway=object())
+    channel = service.channels["kem"]
+    monkeypatch.setattr(channel, "_fetch", home.page)
+    monkeypatch.setattr(channel, "_clock", lambda: home.now)
+    monkeypatch.setattr("app.api.now_kyiv", lambda: home.now)
+    http = TestClient(create_app(service))
+    told = []
+    monkeypatch.setattr(service, "on_change", told.append)
+    for now, posts in ((kyiv(2026, 11, 5, 9), []), (kyiv(2026, 11, 5, 9, 31), [post(4785)])):
+        home.now, home.posts = now, home.posts + posts
+        assert await channel.cycle()
+    assert told == ["kem"] * 2
+    body = http.get("/api/v1/schedule?source=kem").json()
+    assert body["emergency"]["parts"] == [SVIA, SHEV, PODI]
+    assert http.get("/api/v1/schedule?source=krem").json()["emergency"] is None
+
+
+def test_the_reserves_page_takes_the_later_state_while_home_has_one():
+    old, new = {"read_at": 1}, {"read_at": 2}
+    for own, pushed, taken in ((old, new, new), (new, old, new), (None, old, old), (new, None, None), (None, None, None)):
+        assert worker("w.newerEmergency(...a)", own, pushed)["value"] == taken

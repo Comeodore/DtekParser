@@ -1170,11 +1170,14 @@ export function newerItems(...lists) {
   return [...by.values()];
 }
 
+// Without one in home's pushes home no longer follows the channel for this source: the reserve's own is a leftover.
+export const newerEmergency = (own, pushed) => (pushed && own?.read_at > pushed.read_at ? own : pushed) ?? null;
+
 async function pageBody(env, source, now) {
   const [edgeRow, homeRow, kvRows] = await env.DB.batch([
     env.DB.prepare("SELECT read, power FROM edge WHERE source = ?").bind(source),
     env.DB.prepare("SELECT at, alive_at, body FROM home WHERE source = ?").bind(source),
-    env.DB.prepare("SELECT name, value FROM kv WHERE name IN ('victron', 'deye', 'grid_day', 'sun')"),
+    env.DB.prepare("SELECT name, value FROM kv WHERE name IN ('victron', 'deye', 'grid_day', 'sun', ?)").bind(EMERGENCY + source),
   ]);
   const edge = edgeRow.results[0] || {};
   const read = json(edge.read);
@@ -1214,6 +1217,7 @@ async function pageBody(env, source, now) {
       grid_day: SOURCES[source].inverter ? kv.grid_day?.[source] || null : null,
       sun: SOURCES[source].inverter && kv.sun?.at > (homeRow.results[0]?.alive_at || 0) ? kv.sun : null,
       powers: SOURCES[source].inverter ? [json(edge.power), push.power || null] : [],
+      emergency: newerEmergency(kv[EMERGENCY + source], push.emergency),
     }),
   );
 }

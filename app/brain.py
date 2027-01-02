@@ -155,7 +155,8 @@ def page(request: dict) -> dict:
         snapshot = Snapshot.from_dict(request["snapshot"])
     else:
         snapshot = _snapshot(request, read_at, Baseline.from_dict(request.get("baseline")))
-    return page_payload(snapshot, now, request["lang"], read_at, True, inverter, batteries, actual)
+    return page_payload(snapshot, now, request["lang"], read_at, True, inverter, batteries, actual,
+                        request.get("emergency"))
 
 
 def _ms(at: datetime) -> int:
@@ -190,8 +191,9 @@ def power(request: dict) -> dict:
 def emergency(request: dict) -> dict:
     """`state` as home pushed it or this gave it, `posts` as from `cut`."""
     now = _at(request["now"])
-    state, news = follow(request["state"], request["posts"], now, request["state"]["district"])
-    texts = [render_emergency(news, _context(request), now, request["lang"])] if news is not None else []
+    district = request["state"]["district"]
+    state, news = follow(request["state"], request["posts"], now, district)
+    texts = [render_emergency(news, district, _context(request), now, request["lang"])] if news is not None else []
     return {"state": state, "texts": texts}
 
 

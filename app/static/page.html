@@ -167,6 +167,10 @@
         }
         .now-updated:active svg { transform: scale(0.9); }
 
+        .card.emergency { padding-top: 10px; padding-bottom: 10px; line-height: 1.4; text-wrap: balance; }
+        .emergency-title { font-size: 15px; }
+        .emergency-parts { margin: 1px 0; font-size: 13px; }
+
         .on { color: var(--text-on); }
         .off { color: var(--text-off); }
         .sun { color: var(--sun); }
@@ -317,6 +321,11 @@
                 <span id="nowUpdatedTime"></span>
             </button>
         </div>
+        <div class="card emergency hidden" id="emergencyCard">
+            <div class="emergency-title" id="emergencyTitle"></div>
+            <div class="emergency-parts hidden" id="emergencyParts"></div>
+            <div class="day-note" id="emergencyAt"></div>
+        </div>
         <div class="card hidden" id="packsCard"><div class="packs" id="packs"></div></div>
         <div class="card hidden" id="energyCard">
             <div class="day-head"><span class="day-name" id="energyName"></span><span class="day-note" id="energyTime"></span></div>
@@ -422,6 +431,8 @@
                 from: 'from',
                 midnight: 'midnight',
                 noTomorrow: 'tomorrow not published',
+                dtek: 'DTEK',
+                emergency: { city: 'Emergency shutdowns in Kyiv', parts: 'Emergency shutdowns in parts of Kyiv' },
                 notice: { emergency: 'DTEK: emergency repairs', planned: 'DTEK: planned works', other: 'DTEK: outage' },
                 powerLeft: ['', ' of power left today'],
                 noPowerLeft: 'No power left today',
@@ -473,6 +484,8 @@
                 from: 'з',
                 midnight: 'півночі',
                 noTomorrow: 'графіка на завтра ще немає',
+                dtek: 'ДТЕК',
+                emergency: { city: 'Екстрені відключення в Києві', parts: 'Екстрені відключення в частині Києва' },
                 notice: { emergency: 'ДТЕК: аварійні роботи', planned: 'ДТЕК: планові роботи', other: 'ДТЕК: відключення' },
                 powerLeft: ['Ще ', ' зі світлом'],
                 noPowerLeft: 'Сьогодні світла більше не буде',
@@ -634,11 +647,11 @@
         const DAY = 1440;
 
         // Europe/Kiev on purpose: Chromium before 106 throws on "Europe/Kyiv".
-        const kyivNow = () => {
+        const kyivTime = (at = Date.now()) => {
             const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
                 timeZone: 'Europe/Kiev', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
                 hour: '2-digit', minute: '2-digit'
-            }).formatToParts(new Date()).map(p => [p.type, p.value]));
+            }).formatToParts(at).map(p => [p.type, p.value]));
             return { minute: +parts.hour * 60 + +parts.minute, date: `${parts.year}-${parts.month}-${parts.day}` };
         };
 
@@ -664,7 +677,7 @@
 
         // The phone's clock may lag the server's across midnight.
         const nowFor = days => {
-            const now = kyivNow(), begun = days.find(day => day.is_today && day.date > now.date);
+            const now = kyivTime(), begun = days.find(day => day.is_today && day.date > now.date);
             return begun ? { minute: now.minute >= DAY - 60 ? 0 : now.minute, date: begun.date } : now;
         };
 
@@ -790,6 +803,17 @@
                 play($('nowArrow'), TURN, SLOW);
             }
             state.now = { on, sensed: Boolean(power), step: step && step.title, updated };
+        };
+
+        const renderEmergency = (said, now) => {
+            const shown = Boolean(said) && Date.now() < Date.parse(said.until);
+            if (shown) {
+                const at = kyivTime(Date.parse(said.at));
+                put($('emergencyTitle'), `🏙️ ${t('emergency')[said.parts ? 'parts' : 'city']}`);
+                showText('emergencyParts', said.parts?.length && `📍 ${said.parts.join(', ')}`);
+                put($('emergencyAt'), `${t('dtek')}, ${moment(daysFrom(now.date, at.date) * DAY + at.minute, now.date)}`);
+            }
+            slideCard($('emergencyCard'), shown);
         };
 
         const watts = w => `${Math.round(Math.abs(w))}\u00a0${t('watt')}`;
@@ -1332,13 +1356,14 @@
                 height: $('now').offsetHeight,
                 top: ghost($('nowTop')),
                 next: state.now?.step && ghost($('nextStep')),
-                heights: ['nowTop', 'nextStep', 'nowNotice', 'noticeCard'].map(id => [$(id), heightOf($(id))])
+                heights: ['nowTop', 'nextStep', 'nowNotice', 'emergencyCard', 'noticeCard'].map(id => [$(id), heightOf($(id))])
             };
             const earlier = new Set(running);
             state.changed = [];
             state.quiet = first || returned;
             state.lang = document.documentElement.lang = data.lang;
             renderNow(data, now);
+            renderEmergency(data.emergency, now);
             renderPacks(data.batteries);
             renderEnergy(data.inverter);
             renderNotices(data);

@@ -9,11 +9,12 @@ from outside). The server serves
 it from `webapp` in `app/api.py` (`/` = the port's source, `/<source>` on any port). The reserve serves the same
 file from `standIn` in `edge/worker.js` at `https://schedule.comeodore.services/<source>` while home does not
 answer. Both write the source name into the one `data-source=""` and send no-store headers. The page draws only
-the cards its data has: kem the batteries row (`batteries`), krem the energy card (`inverter`).
+the cards its data has: kem the emergency shutdowns (`emergency`) and the batteries row (`batteries`), krem the
+energy card (`inverter`).
 
 ## Structure
-- `show(data, {byHand, returned})` renders everything in its newest state (`renderNow`, `renderPacks`,
-  `renderEnergy`, `renderNotices`, `renderDays`), then decides what moves. `tick` re-renders every minute:
+- `show(data, {byHand, returned})` renders everything in its newest state (`renderNow`, `renderEmergency`,
+  `renderPacks`, `renderEnergy`, `renderNotices`, `renderDays`), then decides what moves. `tick` re-renders every minute:
   countdowns and the present-minute mark go by the clock.
 - First card: headline = `power.state` (the real sensor), tag = `power.verdict`, then since when; without `power`,
   DTEK's word (`outage`). `nextStep` takes the next switch from today's and tomorrow's slots (one line only, not
@@ -72,6 +73,10 @@ the cards its data has: kem the batteries row (`batteries`), krem the energy car
 - Motion only says that something changed: nothing loops. The page opens as one picture fading in at once in
   400 ms — no staggered cards, no growing capsules, nothing arriving on its own. The power switching is the one
   big moment (colour through dark grey, words swap, one haptic tap). A hidden page or reduced motion moves nothing.
+- Emergency shutdowns in Kyiv: a low card of its own right under the first one, in the words of the bot's message. It
+  is a dated fact, DTEK's last post that spoke of them, and never says that they last. It goes when the data drops it,
+  or at its `until` by the page's own clock. The address's notice in the first card is another thing: both may show.
+  The page does not say which of the named parts is the house's.
 - kem batteries: Home (Victron) first, then the Deye ones; each battery's flow to the watt with its sign, coloured
   only from 50 W (green in, red out); the grid voltage with a green dot after "Home" only while the grid is seen.
 - krem energy card: rings for the grid (night/day share), the sun (against its forecast) and the battery, wires

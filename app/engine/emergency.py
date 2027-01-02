@@ -190,7 +190,8 @@ RANK = {None: 0, "on": 1, "over": 2}
 def follow(state: Optional[dict], posts: Sequence[Sequence], now: datetime,
            district: str) -> tuple[dict, Optional[News]]:
     """`posts` as from `cut`. The state is JSON and goes between home and the reserve; `posts` in it is what each post
-    of the page says of the house, `on` the last emergency known there with when it was last mentioned and told."""
+    of the page says of the house, `on` the last emergency known there: when it was last mentioned and told, whether what
+    was told was of `parts` only, and the `places` of the last mention, empty for the whole city."""
     now_ms = int(now.timestamp() * 1000)
     if not state or (state.get("version"), state.get("district")) != (STATE_VERSION, district):
         state = None
@@ -205,6 +206,9 @@ def follow(state: Optional[dict], posts: Sequence[Sequence], now: datetime,
         post = _of_house(read_post(html), district)
         said = ("over" if post.over else "on") if post else None
         if number <= last:
+            # A state kept without `places`, as an older home or reserve gives it.
+            if on and "places" not in on and said == "on" and at == on["at"]:
+                on = {**on, "places": list(post.places)}
             # An edit can only add to what was said; an older post than the page had has come up for a deleted one.
             if str(number) not in known or RANK[said] <= RANK[known[str(number)]]:
                 continue
@@ -224,7 +228,7 @@ def follow(state: Optional[dict], posts: Sequence[Sequence], now: datetime,
             new = not on["told"] or at - on["told"] >= REPOST_MS or (on["parts"] and not post.places)
         tell = new and fresh
         on = {"at": at, "told": at if tell else on and on["told"],
-              "parts": bool(post.places) if tell or not on else on["parts"]}
+              "parts": bool(post.places) if tell or not on else on["parts"], "places": list(post.places)}
         if tell:
             news = News(number, False, post.places)
 

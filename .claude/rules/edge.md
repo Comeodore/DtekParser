@@ -35,8 +35,9 @@ page. Home claims a source back before its next detection, so nothing is sent tw
 - DTEK's Telegram channel (`t.me/s/dtek_ua`, emergency shutdowns in Kyiv): `Watcher.channel` reads it beside
   `Watcher.read`, each in a run of its own, for a source whose pushes carry an `emergency` state (kem). It goes by
   any sign of life, as the power does: while only DTEK's site fails at home, home still reads the channel.
-- The channel's state goes with each push and `alive`, and the later `read_at` wins. Home takes it back from kv
-  `emergency_<source>` by an `alive` with `ask`, not by `/claim`, which would also take the baseline.
+- The channel's state goes with each push and `alive`, and the later `read_at` wins, in the page's data too. Home
+  takes it back from kv `emergency_<source>` by an `alive` with `ask`, not by `/claim`, which would also take the
+  baseline.
 - Home's side is `app/edge.py`: a push after each good cycle, `alive` after a failed one, the claim back.
 
 ## Deploy and check
@@ -53,7 +54,8 @@ page. Home claims a source back before its next detection, so nothing is sent tw
 - `runs`: one row per read (`ok`, `http`, `mode`, `events`, `queued`, `error`; `colo` is the file it came from,
   `outages-data` or `outages-data/hidden`). `http` 304 is an unchanged file, a good read; `mode` `older` a schedule
   older than one already known, a good read that is not taken. `groups`, `outage` and `notice` are what home knew.
-  The channel's reads have `source` `channel`; `fact_changed` there means that `dtek-brain` was asked.
+  The channel's reads have `source` `channel`; `fact_changed` there means that `dtek-brain` was asked, and `texts`
+  marks the house's district: do not select it.
 - `home`: the last push per source. Its `body` holds the bot tokens, and like `emergency_kem` in `kv` the house's
   district, a part of the address: select neither whole.
 - `edge`: `since` (the reserve has the turn), `read` (the last read it took), `power`, `power_from`, `page_at`.

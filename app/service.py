@@ -81,7 +81,8 @@ class Service:
 
         self.channels = {
             cfg.name: ChannelMonitor(cfg, self.store, self.router, edge=self.edge, on_messages=self.outbox.wake,
-                                     snapshot=lambda collector=self.collectors[cfg.name]: collector.shown()[0])
+                                     snapshot=lambda collector=self.collectors[cfg.name]: collector.shown()[0],
+                                     on_change=lambda name=cfg.name: self.on_change(name))
             for cfg in settings.sources if cfg.district is not None
         }
 
